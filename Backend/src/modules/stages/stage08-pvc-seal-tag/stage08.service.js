@@ -58,12 +58,120 @@ const Stage08Service = {
     };
   },
 
+  async checkDuplicateDetails({ meterSerial, nicSerial, chipUid, imeiNo }) {
+    const { query } = require('../../../core/database/connection');
+    const result = {
+      isDuplicate: false,
+      duplicateFields: {
+        uid: false,
+        meterSn: false,
+        imei: false,
+        nicSn: false
+      },
+      duplicateReasons: {
+        uid: null,
+        meterSn: null,
+        imei: null,
+        nicSn: null
+      }
+    };
+
+    try {
+      const cleanSerial = meterSerial ? String(meterSerial).trim() : '';
+      const cleanNic = nicSerial ? String(nicSerial).trim() : '';
+      const cleanUid = chipUid ? String(chipUid).trim() : '';
+      const cleanImei = imeiNo ? String(imeiNo).trim() : '';
+
+      // 1. Check Meter Serial Number
+      if (cleanSerial && !cleanSerial.includes('undefined') && !cleanSerial.includes('null')) {
+        const s8 = await query.get(
+          `SELECT id FROM stage08_pvc_seal_records WHERE meter_serial_no = ? AND (UPPER(test_status) = 'PASS' OR UPPER(test_status) = 'VERIFIED') LIMIT 1`,
+          [cleanSerial]
+        );
+        const mm = !s8 ? await query.get(
+          `SELECT id FROM meter_mapping WHERE (meter_serial_no = ? OR pcb_serial_no = ?) AND stage08_status = 'PASS' LIMIT 1`,
+          [cleanSerial, cleanSerial]
+        ) : null;
+
+        if (s8 || mm) {
+          result.duplicateFields.meterSn = true;
+          result.duplicateReasons.meterSn = `Meter SN '${cleanSerial}' already saved in DB`;
+          result.isDuplicate = true;
+        }
+      }
+
+      // 2. Check Chip UID
+      if (cleanUid && !cleanUid.includes('undefined') && !cleanUid.includes('null') && cleanUid !== 'UID-') {
+        const s8 = await query.get(
+          `SELECT id FROM stage08_pvc_seal_records WHERE uid = ? AND (UPPER(test_status) = 'PASS' OR UPPER(test_status) = 'VERIFIED') LIMIT 1`,
+          [cleanUid]
+        );
+        const mm = !s8 ? await query.get(
+          `SELECT id FROM meter_mapping WHERE chip_uid = ? AND stage08_status = 'PASS' LIMIT 1`,
+          [cleanUid]
+        ) : null;
+
+        if (s8 || mm) {
+          result.duplicateFields.uid = true;
+          result.duplicateReasons.uid = `UID '${cleanUid}' already saved in DB`;
+          result.isDuplicate = true;
+        }
+      }
+
+      // 3. Check IMEI Number
+      if (cleanImei && !cleanImei.includes('undefined') && !cleanImei.includes('null')) {
+        const s8 = await query.get(
+          `SELECT id FROM stage08_pvc_seal_records WHERE imei_no = ? AND (UPPER(test_status) = 'PASS' OR UPPER(test_status) = 'VERIFIED') LIMIT 1`,
+          [cleanImei]
+        );
+        const mm = !s8 ? await query.get(
+          `SELECT id FROM meter_mapping WHERE imei_no = ? AND stage08_status = 'PASS' LIMIT 1`,
+          [cleanImei]
+        ) : null;
+
+        if (s8 || mm) {
+          result.duplicateFields.imei = true;
+          result.duplicateReasons.imei = `IMEI '${cleanImei}' already saved in DB`;
+          result.isDuplicate = true;
+        }
+      }
+
+      // 4. Check NIC Serial Number
+      if (cleanNic && !cleanNic.includes('undefined') && !cleanNic.includes('null')) {
+        const s8 = await query.get(
+          `SELECT id FROM stage08_pvc_seal_records WHERE (nic_sr_no = ? OR scanned_nic = ?) AND (UPPER(test_status) = 'PASS' OR UPPER(test_status) = 'VERIFIED') LIMIT 1`,
+          [cleanNic, cleanNic]
+        );
+        const mm = !s8 ? await query.get(
+          `SELECT id FROM meter_mapping WHERE nic_serial_no = ? AND stage08_status = 'PASS' LIMIT 1`,
+          [cleanNic]
+        ) : null;
+
+        if (s8 || mm) {
+          result.duplicateFields.nicSn = true;
+          result.duplicateReasons.nicSn = `NIC SN '${cleanNic}' already saved in DB`;
+          result.isDuplicate = true;
+        }
+      }
+    } catch (err) {
+      console.warn('[Stage08] checkDuplicateDetails error:', err.message);
+    }
+
+    return result;
+  },
+
+  async checkDuplicate(params) {
+    const details = await this.checkDuplicateDetails(params);
+    return details.isDuplicate;
+  },
+
   async saveStage08Record({
     meterSerial,
     imeiNo = null,
     nicSerial = null,
     chipUid = null,
     seals = {},
+    meterReader = {},
     operatorId = 'OPERATOR-08',
     stationId = 'STATION-08',
     formId = null,
@@ -71,8 +179,60 @@ const Stage08Service = {
   }) {
     const { query } = require('../../../core/database/connection');
     const finalStatus = status === 'FAIL' ? 'FAIL' : 'PASS';
-    const pvcSealLeft = seals.meterLeftSeal1 || seals.hologramSeal1 || seals.seal_barcode || null;
-    const pvcSealRight = seals.meterRightSeal1 || seals.modemSeal || null;
+
+    // 0. Guard against duplicate save in Stage 8
+    if (finalStatus === 'PASS') {
+      const dupCheck = await this.checkDuplicateDetails({
+        meterSerial,
+        nicSerial,
+        chipUid,
+        imeiNo
+      });
+      if (dupCheck.isDuplicate) {
+        return {
+          success: false,
+          isDuplicate: true,
+          status: 'Duplicate',
+          db: 'Not Saved',
+          result: 'Duplicate Detected',
+          nicSn: nicSerial,
+          duplicateFields: dupCheck.duplicateFields,
+          duplicateReasons: dupCheck.duplicateReasons,
+          completed_quantity: null
+        };
+      }
+    }
+
+    // Active Security Seal fields:
+    const hologramSeal1 = seals.hologramSeal1 || seals.hologram_seal_1 || null;
+    const hologramSeal2 = seals.hologramSeal2 || seals.hologram_seal_2 || null;
+    const hologramSeal3 = seals.hologramSeal3 || seals.hologram_seal_3 || null;
+    const hologramSeal4 = seals.hologramSeal4 || seals.hologram_seal_4 || null;
+    const hologramSeal5 = seals.hologramSeal5 || seals.hologram_seal_5 || null;
+    const hologramSeal6 = seals.hologramSeal6 || seals.hologram_seal_6 || null;
+    const hologramSeal7 = seals.hologramSeal7 || seals.hologram_seal_7 || null;
+    const hologramSeal8 = seals.hologramSeal8 || seals.hologram_seal_8 || null;
+    const meterLeftSeal1 = seals.meterLeftSeal1 || seals.meter_left_seal_1 || null;
+    const meterLeftSeal2 = seals.meterLeftSeal2 || seals.meter_left_seal_2 || null;
+    const meterRightSeal1 = seals.meterRightSeal1 || seals.meter_right_seal_1 || null;
+    const meterRightSeal2 = seals.meterRightSeal2 || seals.meter_right_seal_2 || null;
+    const modemSeal = seals.modemSeal || seals.modem_seal || null;
+    const looseSeal1 = seals.looseSeal1 || seals.loose_seal_1 || null;
+    const looseSeal2 = seals.looseSeal2 || seals.loose_seal_2 || null;
+    const looseSeal3 = seals.looseSeal3 || seals.loose_seal_3 || null;
+    const scannedNic = seals.nicSerialNumber || seals.scanned_nic || nicSerial || null;
+
+    // Meter Reader fields:
+    const reader = seals.meter_reader || meterReader || {};
+    const readerUid = chipUid || reader.uid || (meterSerial ? `UID-${meterSerial}` : null);
+    const readerImei = imeiNo || reader.imei || null;
+    const readerNic = nicSerial || reader.nicSn || null;
+    const readerDb = reader.db || (finalStatus === 'PASS' ? 'SAVED' : 'NOT SAVED');
+    const readerResult = reader.result || (finalStatus === 'PASS' ? 'All Step Completed' : 'FAILED');
+
+    // PVC seal left/right backward-compatibility:
+    const pvcSealLeft = meterLeftSeal1 || hologramSeal1 || seals.seal_barcode || null;
+    const pvcSealRight = meterRightSeal1 || modemSeal || null;
 
     // 0. Ensure meter exists in meters table
     if (meterSerial) {
@@ -113,23 +273,68 @@ const Stage08Service = {
       await query.run(
         `INSERT INTO stage08_pvc_seal_records (
            meter_serial_no,
-           jig_id,
-           pvc_seal_left,
-           pvc_seal_right,
-           is_left_valid,
-           is_right_valid,
+           work_id,
+           uid,
+           imei_no,
+           nic_sr_no,
+           db_status,
+           result,
+           hologram_seal_1,
+           hologram_seal_2,
+           hologram_seal_3,
+           hologram_seal_4,
+           hologram_seal_5,
+           hologram_seal_6,
+           hologram_seal_7,
+           hologram_seal_8,
+           meter_left_seal_1,
+           meter_left_seal_2,
+           meter_right_seal_1,
+           meter_right_seal_2,
+           modem_seal,
+           loose_seal_1,
+           loose_seal_2,
+           loose_seal_3,
+           scanned_nic,
            test_status,
            operator_id,
+           seals_data,
            created_at
-         ) VALUES (?, ?, ?, ?, true, true, ?, ?, CURRENT_TIMESTAMP)
-         RETURNING record_id`,
+         ) VALUES (
+           ?, ?, ?, ?, ?, ?, ?,
+           ?, ?, ?, ?, ?, ?, ?, ?,
+           ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           ?, ?, ?::jsonb, CURRENT_TIMESTAMP
+         )
+         RETURNING id`,
         [
           meterSerial,
-          formId || 'JIG-STG08',
-          pvcSealLeft || 'SEAL-L',
-          pvcSealRight || 'SEAL-R',
+          formId || 'WORK-STG8-001',
+          readerUid,
+          readerImei,
+          readerNic,
+          readerDb,
+          readerResult,
+          hologramSeal1,
+          hologramSeal2,
+          hologramSeal3,
+          hologramSeal4,
+          hologramSeal5,
+          hologramSeal6,
+          hologramSeal7,
+          hologramSeal8,
+          meterLeftSeal1,
+          meterLeftSeal2,
+          meterRightSeal1,
+          meterRightSeal2,
+          modemSeal,
+          looseSeal1,
+          looseSeal2,
+          looseSeal3,
+          scannedNic,
           finalStatus,
-          operatorId
+          operatorId,
+          JSON.stringify(seals)
         ]
       );
     } catch (e) {
@@ -243,6 +448,30 @@ const Stage08Service = {
     const imeiNo = seals.meter_reader?.imei || data.imei || null;
     const chipUid = seals.meter_reader?.uid || data.uid || null;
 
+    // 0. Check duplicate before submission
+    const dupCheck = await this.checkDuplicateDetails({
+      meterSerial: meterNo,
+      nicSerial: scannedNic || readerNic,
+      chipUid,
+      imeiNo
+    });
+
+    if (dupCheck.isDuplicate) {
+      return {
+        success: false,
+        matched: false,
+        isDuplicate: true,
+        meter_no: meterNo,
+        status: 'Duplicate',
+        db: 'Not Saved',
+        result: 'Duplicate Detected',
+        nicSn: scannedNic || readerNic,
+        duplicateFields: dupCheck.duplicateFields,
+        duplicateReasons: dupCheck.duplicateReasons,
+        message: 'Meter details already saved in DB. Duplicate detected.'
+      };
+    }
+
     const isMatched = Boolean(
       scannedNic &&
       readerNic &&
@@ -275,6 +504,22 @@ const Stage08Service = {
       status: 'PASS'
     });
 
+    if (saveResult && saveResult.isDuplicate) {
+      return {
+        success: false,
+        matched: false,
+        isDuplicate: true,
+        meter_no: meterNo,
+        status: 'Duplicate',
+        db: 'Not Saved',
+        result: 'Duplicate Detected',
+        nicSn: scannedNic || readerNic,
+        duplicateFields: saveResult.duplicateFields || dupCheck.duplicateFields,
+        duplicateReasons: saveResult.duplicateReasons || dupCheck.duplicateReasons,
+        message: 'Meter details already saved in DB. Duplicate detected.'
+      };
+    }
+
     return {
       success: true,
       matched: true,
@@ -289,6 +534,24 @@ const Stage08Service = {
 
   async getRecords(params = {}) {
     const limit = Number(params.limit) || 50;
+    const { query } = require('../../../core/database/connection');
+    try {
+      const records = await query.all(
+        `SELECT * FROM stage08_pvc_seal_records ORDER BY id DESC LIMIT ?`,
+        [limit]
+      );
+      if (records && records.length > 0) {
+        return records.map(r => ({
+          ...r,
+          record_id: r.id,
+          meter_no: r.meter_serial_no,
+          meter_serial: r.meter_serial_no,
+          seal_barcode: r.meter_left_seal_1 || r.hologram_seal_1 || `SEAL-${r.meter_serial_no}`,
+          status: r.test_status === 'PASS' ? 'VERIFIED' : r.test_status,
+          time: r.created_at ? new Date(r.created_at).toLocaleTimeString() : 'N/A'
+        }));
+      }
+    } catch (_) { }
     const records = await StageEngineService.getRecords(8, limit);
     return records.map(r => ({
       ...r,

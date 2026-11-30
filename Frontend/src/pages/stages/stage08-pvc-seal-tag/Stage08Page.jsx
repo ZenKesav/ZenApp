@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useAuth } from '../../../app/store';
 import { stageManagementService } from '../../../services/apiServices';
 import { stage08Service } from '../../../services/stages/stage08.service';
-import { showSuccessAlert, showErrorAlert, showConfirmAlert } from '../../../utils/swal';
+import { showErrorAlert, showConfirmAlert } from '../../../utils/swal';
 import Modal from '../../../components/common/Modal/Modal';
 import webSerialService from '../../../services/common/webSerialService';
 import hardwarePortLockService, { extractPortIdentifier } from '../../../services/common/hardwarePortLockService';
@@ -284,6 +284,8 @@ export default function Stage08Page() {
   // Meter identifier & dynamic seal input values
   const [meterSerial, setMeterSerial] = useState('');
   const [fieldValues, setFieldValues] = useState({});
+  const [duplicateFields, setDuplicateFields] = useState({});
+  const [duplicateReasons, setDuplicateReasons] = useState({});
   const [meterReaderData, setMeterReaderData] = useState({
     uid: '',
     status: '',
@@ -794,6 +796,41 @@ export default function Stage08Page() {
         seals: fieldValues
       });
 
+      if (res && res.isDuplicate) {
+        const meterData = res?.meterData || {};
+        const validSerial = meterData?.serialNo ? String(meterData.serialNo).trim() : (meterSerial || '');
+        const validImei = meterData?.imeiNo ? String(meterData.imeiNo).trim() : '';
+        const validNic = (meterData?.nicSrNo && meterData?.nicSrNo !== 'Duplicate')
+          ? String(meterData.nicSrNo).trim()
+          : (fieldValues.nicSerialNumber?.trim() || '');
+        const validUid = meterData?.uid || (validSerial ? `UID-${validSerial}` : '');
+
+        const dupFields = res.duplicateFields || {
+          uid: Boolean(validUid),
+          meterSn: Boolean(validSerial),
+          imei: Boolean(validImei),
+          nicSn: Boolean(validNic)
+        };
+        setDuplicateFields(dupFields);
+        setDuplicateReasons(res.duplicateReasons || {});
+
+        setMeterReadStatus('duplicate');
+        setMeterReaderData({
+          uid: validUid,
+          status: 'Duplicate',
+          meterSn: validSerial,
+          imei: validImei,
+          nicSn: validNic,
+          db: 'Not Saved',
+          result: 'Duplicate Detected'
+        });
+
+        if (validSerial) {
+          setMeterSerial(validSerial);
+        }
+        return;
+      }
+
       if (res && (res.matched || res.status === 'PASS')) {
         const { meterData, savedRecord } = res;
         const validSerial = meterData?.serialNo ? String(meterData.serialNo).trim() : '';
@@ -801,6 +838,8 @@ export default function Stage08Page() {
         const validNic = meterData?.nicSrNo ? String(meterData.nicSrNo).trim() : (fieldValues.nicSerialNumber?.trim() || '');
         const validUid = savedRecord?.uid || meterData?.uid || meterData?.recordId || `UID-${validSerial || Date.now()}`;
 
+        setDuplicateFields({});
+        setDuplicateReasons({});
         setMeterReaderData({
           uid: validUid,
           status: res.status || 'PASS',
@@ -821,7 +860,6 @@ export default function Stage08Page() {
         }
 
         fetchRecords();
-        showSuccessAlert('Meter Verified & Saved', res.message || 'NIC SN matched! Stage 8 saved and meter mapping updated.');
       } else {
         const meterData = res?.meterData || {};
         const validSerial = meterData?.serialNo ? String(meterData.serialNo).trim() : '';
@@ -829,6 +867,8 @@ export default function Stage08Page() {
         const validNic = meterData?.nicSrNo ? String(meterData.nicSrNo).trim() : '';
         const validUid = meterData?.uid || (validSerial ? `UID-${validSerial}` : '');
 
+        setDuplicateFields({});
+        setDuplicateReasons({});
         setMeterReadStatus('failed');
         setMeterReaderData({
           uid: validUid || 'NOT DETECTED',
@@ -843,17 +883,45 @@ export default function Stage08Page() {
         if (validSerial) {
           setMeterSerial(validSerial);
         }
-
-        showErrorAlert('NIC Verification Failed', res?.message || 'Scanned NIC SN does not match meter read NIC SN. Stage 8 not saved.');
       }
     } catch (err) {
-      const errData = err?.data || {};
+      const errData = err?.data || err?.response?.data || {};
+      if (errData?.isDuplicate) {
+        const meterData = errData?.meterData || {};
+        const validSerial = meterData?.serialNo ? String(meterData.serialNo).trim() : (meterSerial || '');
+        const validImei = meterData?.imeiNo ? String(meterData.imeiNo).trim() : '';
+        const validNic = (meterData?.nicSrNo && meterData?.nicSrNo !== 'Duplicate')
+          ? String(meterData.nicSrNo).trim()
+          : (fieldValues.nicSerialNumber?.trim() || '');
+        const validUid = meterData?.uid || (validSerial ? `UID-${validSerial}` : '');
+
+        setDuplicateFields(errData.duplicateFields || { uid: true, meterSn: true, imei: true, nicSn: true });
+        setDuplicateReasons(errData.duplicateReasons || {});
+
+        setMeterReadStatus('duplicate');
+        setMeterReaderData({
+          uid: validUid,
+          status: 'Duplicate',
+          meterSn: validSerial,
+          imei: validImei,
+          nicSn: validNic,
+          db: 'Not Saved',
+          result: 'Duplicate Detected'
+        });
+        if (validSerial) {
+          setMeterSerial(validSerial);
+        }
+        return;
+      }
+
       const meterData = errData?.meterData || {};
       const validSerial = meterData?.serialNo ? String(meterData.serialNo).trim() : '';
       const validImei = meterData?.imeiNo ? String(meterData.imeiNo).trim() : '';
       const validNic = meterData?.nicSrNo ? String(meterData.nicSrNo).trim() : '';
       const validUid = meterData?.uid || (validSerial ? `UID-${validSerial}` : '');
 
+      setDuplicateFields({});
+      setDuplicateReasons({});
       setMeterReadStatus('failed');
       setMeterReaderData({
         uid: validUid || 'ERROR',
@@ -864,7 +932,6 @@ export default function Stage08Page() {
         db: errData?.db || 'NOT SAVED',
         result: errData?.result || 'FAILED'
       });
-      showErrorAlert('Optical Read Error', err.message || 'Error communicating with optical probe.');
     } finally {
       setIsReadingOptical(false);
     }
@@ -879,6 +946,35 @@ export default function Stage08Page() {
     const scannedNic = fieldValues.nicSerialNumber?.trim();
     const demoNic = scannedNic || `NIC-ZG-${demoSerial}`;
     const demoUid = `UID-${demoSerial}`;
+
+    // Check if demo meter or scanned NIC is already in records
+    const isExistingRecord = records.some(
+      r => (r.meter_serial && r.meter_serial === demoSerial) ||
+           (r.meter_serial_no && r.meter_serial_no === demoSerial) ||
+           (scannedNic && (r.scanned_nic === scannedNic || r.nic_sr_no === scannedNic))
+    );
+
+    if (isExistingRecord) {
+      setMeterReaderData({
+        uid: demoUid,
+        status: 'Duplicate',
+        meterSn: demoSerial,
+        imei: demoImei,
+        nicSn: demoNic,
+        db: 'Not Saved',
+        result: 'Duplicate Detected'
+      });
+      setDuplicateFields({ uid: true, meterSn: true, imei: true, nicSn: true });
+      setDuplicateReasons({
+        uid: `UID '${demoUid}' already saved in DB`,
+        meterSn: `Meter SN '${demoSerial}' already saved in DB`,
+        imei: `IMEI '${demoImei}' already saved in DB`,
+        nicSn: `NIC SN '${demoNic}' already saved in DB`
+      });
+      setMeterReadStatus('duplicate');
+      setMeterSerial(demoSerial);
+      return;
+    }
 
     const isMatch = Boolean(scannedNic && demoNic === scannedNic);
 
@@ -924,7 +1020,6 @@ export default function Stage08Page() {
       });
       setMeterReadStatus('success');
       setMeterSerial(demoSerial);
-      showSuccessAlert('Meter Verified & Saved', `NIC SN '${demoNic}' matched with Meter. Stage 8 saved and meter_mapping updated.`);
     } else {
       setMeterReaderData({
         uid: demoUid,
@@ -936,7 +1031,6 @@ export default function Stage08Page() {
         result: 'FAILED'
       });
       setMeterReadStatus('failed');
-      showErrorAlert('NIC Verification Failed', `Scanned NIC '${scannedNic || 'EMPTY'}' does not match Demo NIC '${demoNic}'.`);
     }
   };
 
@@ -1162,6 +1256,15 @@ export default function Stage08Page() {
     activeFields.every(f => fieldValues[f.key] && String(fieldValues[f.key]).trim().length > 0)
   );
 
+  // DB Saved status: if already saved in DB or duplicate detected, disable submit button
+  const isDbSaved = String(meterReaderData?.db || '').trim().toUpperCase() === 'SAVED';
+  const isDuplicate = String(meterReaderData?.status || '').trim().toUpperCase().includes('DUPLICATE') ||
+    String(meterReaderData?.result || '').trim().toUpperCase().includes('DUPLICATE') ||
+    String(meterReaderData?.nicSn || '').trim().toUpperCase().includes('DUPLICATE') ||
+    meterReadStatus === 'duplicate' ||
+    Object.values(duplicateFields).some(Boolean);
+  const isSubmitEnabled = isAllScanned && !isSubmitting && !isDbSaved && !isDuplicate;
+
   // Focus first input field when fields become available
   useEffect(() => {
     if (activeFields.length > 0 && inputRefs.current[activeFields[0].key]) {
@@ -1181,7 +1284,8 @@ export default function Stage08Page() {
       opticalStatus.connected &&
       !autoReadTriggeredRef.current &&
       !isReadingOptical &&
-      meterReadStatus !== 'success'
+      meterReadStatus !== 'success' &&
+      meterReadStatus !== 'duplicate'
     ) {
       autoReadTriggeredRef.current = true;
       const timer = setTimeout(() => {
@@ -1196,6 +1300,8 @@ export default function Stage08Page() {
     autoReadTriggeredRef.current = false;
     setMeterSerial('');
     setFieldValues({});
+    setDuplicateFields({});
+    setDuplicateReasons({});
     setMeterReaderData({
       uid: '',
       status: '',
@@ -1213,7 +1319,7 @@ export default function Stage08Page() {
 
   // Submit verified seals record
   const handleSubmit = async () => {
-    if (!isAllScanned || isSubmitting) return;
+    if (!isSubmitEnabled) return;
 
     if (!activeWorkForm) {
       showErrorAlert('No Active Work Order', 'Please assign an active Work Order to Stage 8 before verifying seals.');
@@ -1250,12 +1356,21 @@ export default function Stage08Page() {
       };
 
       const res = await stage08Service.submitSeal(payload);
-      if (res && res.success) {
-        showSuccessAlert(
-          'Seal Verified & Saved',
-          `Meter ${finalMeterSerial} paired with all ${activeFields.length} security seals successfully!`
-        );
+      if (res && res.isDuplicate) {
+        setMeterReadStatus('duplicate');
+        setDuplicateFields(res.duplicateFields || { uid: true, meterSn: true, imei: true, nicSn: true });
+        setDuplicateReasons(res.duplicateReasons || {});
+        setMeterReaderData(prev => ({
+          ...prev,
+          status: 'Duplicate',
+          nicSn: demoNic,
+          db: 'Not Saved',
+          result: 'Duplicate Detected'
+        }));
+        return;
+      }
 
+      if (res && res.success) {
         if (typeof res.completed_quantity === 'number') {
           setCompletedCount(res.completed_quantity);
         } else {
@@ -1443,21 +1558,57 @@ export default function Stage08Page() {
             <div className="row row-cols-2 row-cols-sm-3 row-cols-md-5 g-3">
               {activeFields.map((field) => {
                 const val = fieldValues[field.key] || '';
+                const isNicDup = field.key === 'nicSerialNumber' && Boolean(
+                  duplicateFields.nicSn ||
+                  duplicateFields.nicSerialNumber ||
+                  (val.trim() && records.some(r =>
+                    (r.nic_sr_no && r.nic_sr_no.trim() === val.trim()) ||
+                    (r.scanned_nic && r.scanned_nic.trim() === val.trim())
+                  ))
+                );
 
                 return (
                   <div className="col" key={field.key}>
-                    <div className="mb-2">
-                      <span className="fw-semibold text-dark small d-flex align-items-center gap-1.5 mb-1">
-                        <i className={`ti ${field.icon || 'ti-tag'} text-primary`}></i>
-                        {field.label}
-                      </span>
+                    <div className="mb-2 position-relative">
+                      <div className="d-flex align-items-center justify-content-between mb-1">
+                        <span className="fw-semibold text-dark small d-flex align-items-center gap-1.5">
+                          <i className={`ti ${field.icon || 'ti-tag'} text-primary`}></i>
+                          {field.label}
+                        </span>
+                        {/* Duplicate alert badge like IMEI for Active Security Seal Fields NIC SN */}
+                        {isNicDup && (
+                          <span
+                            className="badge bg-warning text-dark shadow-xs d-inline-flex align-items-center gap-1 fw-bold"
+                            style={{
+                              fontSize: '9.5px',
+                              padding: '2px 5px',
+                              borderRadius: '4px',
+                              backgroundColor: '#f59e0b',
+                              color: '#000000',
+                              cursor: 'help'
+                            }}
+                            title={duplicateReasons.nicSn || 'NIC SN already saved in DB'}
+                          >
+                            <i className="ti ti-alert-triangle-filled text-dark" style={{ fontSize: '10px' }}></i>
+                            Duplicate
+                          </span>
+                        )}
+                      </div>
                       <input
                         type="text"
                         ref={(el) => (inputRefs.current[field.key] = el)}
-                        className="form-control form-control-sm py-1 font-mono fw-medium"
+                        className={`form-control form-control-sm py-1 font-mono ${isNicDup ? 'fw-bold' : 'fw-medium'}`}
                         value={val}
                         onChange={(e) => handleFieldValueChange(field.key, e.target.value)}
                         onKeyDown={(e) => handleKeyDown(e, field.key)}
+                        style={
+                          isNicDup
+                            ? {
+                                color: '#d97706',
+                                WebkitTextFillColor: '#d97706'
+                              }
+                            : undefined
+                        }
                       />
                     </div>
                   </div>
@@ -1503,16 +1654,28 @@ export default function Stage08Page() {
                 const rawVal = meterReaderData[field.key] || '';
                 const valUpper = String(rawVal).trim().toUpperCase();
                 const isStatusField = ['status', 'db', 'result'].includes(field.key);
+                const isDupBox = Boolean(duplicateFields[field.key]) ||
+                  (field.key === 'status' && valUpper.includes('DUPLICATE')) ||
+                  (field.key === 'result' && valUpper.includes('DUPLICATE'));
+                const dupReason = duplicateReasons[field.key] ||
+                  (field.key === 'uid' ? 'UID already saved in DB' :
+                   field.key === 'meterSn' ? 'Meter SN already saved in DB' :
+                   field.key === 'imei' ? 'IMEI already saved in DB' :
+                   field.key === 'nicSn' ? 'NIC SN already saved in DB' : 'Duplicate detected');
 
                 let textColor = undefined;
                 if (isStatusField) {
-                  if (valUpper === 'PASS' || valUpper === 'SUCCESS' || valUpper === 'SAVED' || valUpper.includes('COMPLETED')) {
+                  if (valUpper.includes('DUPLICATE')) {
+                    textColor = '#d97706'; // Yellow/amber for Duplicate / Duplicate Detected
+                  } else if (valUpper === 'PASS' || valUpper === 'SUCCESS' || valUpper === 'SAVED' || valUpper.includes('COMPLETED')) {
                     textColor = '#16a34a';
                   } else if (valUpper === 'FAIL' || valUpper === 'FAILED' || valUpper === 'NOT SAVED' || valUpper === 'ERROR') {
                     textColor = '#dc2626';
                   }
                 } else {
-                  if (valUpper === 'ERROR' || valUpper === 'FAIL' || valUpper === 'NOT DETECTED') {
+                  if (isDupBox && ['uid', 'meterSn', 'imei', 'nicSn'].includes(field.key)) {
+                    textColor = '#b45309'; // Yellow/amber text for duplicate box showing real data
+                  } else if (valUpper === 'ERROR' || valUpper === 'FAIL' || valUpper === 'NOT DETECTED') {
                     textColor = '#dc2626';
                   } else if (meterReadStatus === 'success') {
                     textColor = '#16a34a';
@@ -1527,24 +1690,46 @@ export default function Stage08Page() {
 
                 return (
                   <div className="col" key={field.key}>
-                    <div className="mb-2">
-                      <span className="fw-semibold text-secondary small d-flex align-items-center gap-1.5 mb-1">
-                        <i className={`ti ${field.icon || 'ti-tag'} text-secondary`}></i>
-                        {field.label}
-                      </span>
-                      <input
-                        type="text"
-                        readOnly
-                        tabIndex={-1}
-                        ref={(el) => (meterReaderRefs.current[field.key] = el)}
-                        className={`form-control form-control-sm py-1 font-mono bg-light border-secondary-subtle ${textColor ? 'fw-bold' : 'fw-medium text-secondary'}`}
-                        value={rawVal}
-                        style={{
-                          cursor: 'not-allowed',
-                          color: textColor || undefined,
-                          WebkitTextFillColor: textColor || undefined
-                        }}
-                      />
+                    <div className="mb-2 position-relative">
+                      <div className="d-flex align-items-center justify-content-between mb-1">
+                        <span className="fw-semibold text-secondary small d-flex align-items-center gap-1.5">
+                          <i className={`ti ${field.icon || 'ti-tag'} text-secondary`}></i>
+                          {field.label}
+                        </span>
+                        {/* Small popup alert badge for each duplicate box (Yellow warning style) */}
+                        {isDupBox && ['uid', 'meterSn', 'imei', 'nicSn'].includes(field.key) && (
+                          <span
+                            className="badge bg-warning text-dark shadow-xs d-inline-flex align-items-center gap-1 fw-bold"
+                            style={{
+                              fontSize: '9.5px',
+                              padding: '2px 5px',
+                              borderRadius: '4px',
+                              backgroundColor: '#f59e0b',
+                              color: '#000000',
+                              cursor: 'help'
+                            }}
+                            title={dupReason}
+                          >
+                            <i className="ti ti-alert-triangle-filled text-dark" style={{ fontSize: '10px' }}></i>
+                            Duplicate
+                          </span>
+                        )}
+                      </div>
+                      <div className="position-relative">
+                        <input
+                          type="text"
+                          readOnly
+                          tabIndex={-1}
+                          ref={(el) => (meterReaderRefs.current[field.key] = el)}
+                          className={`form-control form-control-sm py-1 font-mono bg-light border-secondary-subtle ${textColor ? 'fw-bold' : 'fw-medium text-secondary'}`}
+                          value={rawVal}
+                          style={{
+                            cursor: 'not-allowed',
+                            color: textColor || undefined,
+                            WebkitTextFillColor: textColor || undefined
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
                 );
@@ -1568,9 +1753,11 @@ export default function Stage08Page() {
                 </button>
                 <button
                   type="button"
-                  className={`btn btn-sm px-4 fw-bold shadow-xs ${isAllScanned && !isSubmitting ? 'btn-success text-white' : 'btn-secondary text-white'}`}
+                  className={`btn btn-sm px-4 fw-bold shadow-xs ${isSubmitEnabled ? 'btn-success text-white' : 'btn-secondary text-white'}`}
                   onClick={handleSubmit}
-                  disabled={!isAllScanned || isSubmitting}
+                  disabled={!isSubmitEnabled}
+                  style={{ cursor: !isSubmitEnabled ? 'not-allowed' : 'pointer' }}
+                  title={isDuplicate ? 'Duplicate detected - already saved in database' : isDbSaved ? 'Record already saved to database' : (!isAllScanned ? 'Scan all seals first' : 'Submit')}
                 >
                   <i className={`ti ${isSubmitting ? 'ti-loader spin' : 'ti-circle-check'} me-1`}></i>
                   {isSubmitting ? 'Verifying & Saving...' : 'Submit'}

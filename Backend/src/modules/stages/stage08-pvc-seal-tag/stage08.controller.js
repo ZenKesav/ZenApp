@@ -175,6 +175,36 @@ const Stage08Controller = {
       ).trim();
       const effectiveMeterNic = String(meterNic || meterData.nicSrNo || '').trim();
 
+      // Check Duplicate in DB: Before saving or matching, check if any meter details already exist in DB
+      const dupCheck = await Stage08Service.checkDuplicateDetails({
+        meterSerial: serialNo,
+        nicSerial: effectiveScannedNic || effectiveMeterNic,
+        chipUid: uid,
+        imeiNo
+      });
+
+      if (dupCheck.isDuplicate) {
+        return res.status(200).json({
+          success: true,
+          matched: false,
+          isDuplicate: true,
+          status: 'Duplicate',
+          db: 'Not Saved',
+          result: 'Duplicate Detected',
+          duplicateFields: dupCheck.duplicateFields,
+          duplicateReasons: dupCheck.duplicateReasons,
+          meterData: {
+            ...meterData,
+            serialNo,                                            // Real serial displayed
+            imeiNo,                                              // Real IMEI displayed
+            nicSrNo: effectiveMeterNic || effectiveScannedNic,   // Real NIC SN displayed
+            uid                                                  // Real UID displayed
+          },
+          savedRecord: { uid, serialNo },
+          message: 'Meter details already saved in DB. Duplicate detected.'
+        });
+      }
+
       // Check match:
       const isNicMatched = Boolean(
         effectiveScannedNic &&
@@ -190,11 +220,42 @@ const Stage08Controller = {
           nicSerial: effectiveScannedNic,
           chipUid: uid,
           seals: seals || {},
+          meterReader: {
+            uid,
+            status: 'PASS',
+            meterSn: serialNo,
+            imei: imeiNo,
+            nicSn: effectiveMeterNic || effectiveScannedNic,
+            db: 'SAVED',
+            result: 'All Step Completed'
+          },
           operatorId: effectiveOperator,
           stationId: 'STATION-08',
           formId: work_id,
           status: 'PASS'
         });
+
+        if (saveRes && saveRes.isDuplicate) {
+          return res.status(200).json({
+            success: true,
+            matched: false,
+            isDuplicate: true,
+            status: 'Duplicate',
+            db: 'Not Saved',
+            result: 'Duplicate Detected',
+            duplicateFields: saveRes.duplicateFields || dupCheck.duplicateFields,
+            duplicateReasons: saveRes.duplicateReasons || dupCheck.duplicateReasons,
+            meterData: {
+              ...meterData,
+              serialNo,
+              imeiNo,
+              nicSrNo: effectiveMeterNic || effectiveScannedNic,
+              uid
+            },
+            savedRecord: { uid, serialNo },
+            message: 'Meter details already saved in DB. Duplicate detected.'
+          });
+        }
 
         return res.status(200).json({
           success: true,
