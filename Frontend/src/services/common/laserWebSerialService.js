@@ -51,7 +51,7 @@ class LaserWebSerialService {
   getDeviceRegistry() {
     if (typeof window === 'undefined') return {};
     try {
-      const raw = localStorage.getItem('zenmeter_paired_ports_registry');
+      const raw = localStorage.getItem('zenmeter_laser_paired_ports_registry');
       return raw ? JSON.parse(raw) : {};
     } catch (_) {
       return {};
@@ -67,10 +67,9 @@ class LaserWebSerialService {
       const reg = this.getDeviceRegistry();
       const cleanName = assignedName.trim();
       reg[`${vid}_${pid}_${index}`] = cleanName;
-      if (vid && pid) reg[`${vid}_${pid}`] = cleanName;
       const comMatch = cleanName.match(/COM\d+/i);
       if (comMatch) reg[`port_${index}`] = `USB Serial Port (${comMatch[0].toUpperCase()})`;
-      localStorage.setItem('zenmeter_paired_ports_registry', JSON.stringify(reg));
+      localStorage.setItem('zenmeter_laser_paired_ports_registry', JSON.stringify(reg));
     } catch (_) { }
   }
 
@@ -79,7 +78,7 @@ class LaserWebSerialService {
     const pid = info.usbProductId || 0;
     if (!vid && !pid) return ''; // Skip ghost/disconnected device with no VID/PID
     const reg = this.getDeviceRegistry();
-    const registeredName = reg[`${vid}_${pid}_${index}`] || reg[`${vid}_${pid}`] || reg[`port_${index}`];
+    const registeredName = reg[`${vid}_${pid}_${index}`] || reg[`port_${index}`];
 
     let baseName = null;
     if (vid === 0x10C4) baseName = 'Silicon Labs CP210x USB to UART Bridge';
@@ -454,11 +453,31 @@ class LaserWebSerialService {
 
   /**
    * Start Laser Print Session:
-   * Sets isLaserActive = true and arms port to respond ONLY when Laser Machine asks F1, F2, F3.
+   * Sets isLaserActive = true and arms port to respond ONLY when Laser Machine sends queries.
+   * Supports both:
+   * - Stage 4: 8-Channel queries (ch1_imei, ch1_nic_sr_no, etc.)
+   * - Stage 9: Single-meter queries (F1, F2, F3)
    * Does NOT send any data upon start until Laser Machine sends query.
    */
-  startLaserSession(meterData) {
-    const data = meterData || this.activeMeterData;
+  startLaserSession(meterDataOrChannels, options = {}) {
+    this.isLaserActive = true;
+    this.rxBuffer = '';
+
+    const channels = Array.isArray(meterDataOrChannels) ? meterDataOrChannels : meterDataOrChannels?.channels;
+    if (channels && Array.isArray(channels)) {
+      this.activePrintSession = {
+        mode: 'multi_channel',
+        stage_id: options.stage_id || meterDataOrChannels.stage_id || 4,
+        channels: channels,
+        sent: {},
+        startTime: Date.now()
+      };
+      this.addLog(`[LASER ARMED] Laser Port (${this.portName}) receiving mode ON. Waiting for Laser queries (ch1_imei, ch1_nic_sr_no, etc.)...`, 'SUCCESS');
+      this.notifySession();
+      return { success: true, isLaserActive: true, mode: 'multi_channel' };
+    }
+
+    const data = meterDataOrChannels || this.activeMeterData;
     if (!data) {
       throw new Error('No meter data provided to start laser session.');
     }
@@ -466,9 +485,9 @@ class LaserWebSerialService {
     const imei = String(data.imeiNo || data.imei || '').trim();
     const nic = String(data.nicSrNo || data.nicsrno || '').trim();
 
-    this.isLaserActive = true;
-    this.rxBuffer = '';
     this.activePrintSession = {
+      mode: 'single_meter',
+      stage_id: 9,
       meter_serial_no: serial,
       imei_no: imei,
       nic_sr_no: nic,
@@ -478,7 +497,7 @@ class LaserWebSerialService {
 
     this.addLog(`[LASER ARMED] Laser Port (${this.portName}) waiting for Laser Machine queries (F1/F2/F3)...`, 'SUCCESS');
     this.notifySession();
-    return { success: true, isLaserActive: true };
+    return { success: true, isLaserActive: true, mode: 'single_meter' };
   }
 
   /**
@@ -488,7 +507,7 @@ class LaserWebSerialService {
   stopLaserSession() {
     this.isLaserActive = false;
     const session = this.activePrintSession;
-    const sent = session ? { ...session.sent } : { f1: false, f2: false, f3: false };
+    const sent = session ? { ...session.sent } : {};
     this.activePrintSession = null;
     this.rxBuffer = '';
     this.addLog(`[LASER STOPPED] Serial communication stopped by operator.`, 'INFO');
@@ -533,10 +552,53 @@ class LaserWebSerialService {
 
     // Do NOT send any data when laser session is not active!
     if (!this.isLaserActive || !this.activePrintSession) {
-      if (this.rxBuffer.length > 50) this.rxBuffer = this.rxBuffer.slice(-20);
+      if (this.rxBuffer.length > 80) this.rxBuffer = this.rxBuffer.slice(-30);
       return;
     }
 
+    const session = this.activePrintSession;
+
+    // A. Multi-channel Stage 4 mode (ch1_imei, ch1_nic_sr_no, ..., ch8_imei, ch8_nic_sr_no)
+    if (session.channels && Array.isArray(session.channels)) {
+      let match;
+      while ((match = this.rxBuffer.match(/ch([1-8])[_\s-]*(imei|nic(?:_sr)?(?:_no)?)/i)) !== null) {
+        const fullMatch = match[0];
+        const chNum = parseInt(match[1], 10);
+        const isImei = /^imei/i.test(match[2]);
+        this.rxBuffer = this.rxBuffer.replace(new RegExp(`${match[0]}[?\\r\\n]*`, 'i'), '');
+
+        const chData = session.channels.find(c => Number(c.ch) === chNum || Number(c.channel) === chNum || Number(c.s_no) === chNum);
+        const imeiVal = chData && chData.imei ? String(chData.imei).trim() : '';
+        const rawNic = chData ? String(chData.nic_sr_no || chData.nic_uuid || '').trim() : '';
+        const nicVal = rawNic.replace(/^NIC-ZM-/i, '').trim();
+
+        const hasImei = Boolean(imeiVal && imeiVal !== '-' && imeiVal !== 'null');
+        const hasNic = Boolean(nicVal && nicVal !== '-' && nicVal !== 'null');
+        const isValid = hasImei && hasNic;
+
+        if (!isValid) {
+          this.addLog(`[LASER RX] - ${fullMatch} -> Ignored: Channel ${chNum} incomplete (requires both IMEI and NIC SR NO, not sent)`, 'WARNING');
+          continue;
+        }
+
+        if (isImei) {
+          this.sendResponse(fullMatch, imeiVal, `Channel ${chNum} IMEI`);
+          session.sent[`ch${chNum}_imei`] = true;
+        } else {
+          this.sendResponse(fullMatch, nicVal, `Channel ${chNum} NIC Serial No`);
+          session.sent[`ch${chNum}_nic_sr_no`] = true;
+        }
+
+        this.notifySession({ chNum, query: fullMatch, value: isImei ? imeiVal : nicVal, sent: session.sent });
+      }
+
+      if (this.rxBuffer.length > 80) {
+        this.rxBuffer = this.rxBuffer.slice(-30);
+      }
+      return;
+    }
+
+    // B. Single meter Stage 9 mode (F1, F2, F3)
     const data = this.activePrintSession;
 
     // F3 -> Meter Serial No (Every time asked while laser active, send!)
@@ -565,7 +627,7 @@ class LaserWebSerialService {
   /**
    * Transmit <value>\r to Laser Machine
    */
-  async sendResponse(fieldKey, value) {
+  async sendResponse(fieldKey, value, customFieldName = '') {
     const cleanVal = String(value || '').trim();
     const payload = `${cleanVal}\r`;
 
@@ -580,7 +642,7 @@ class LaserWebSerialService {
       }
     }
 
-    const fieldName = fieldKey === 'F1' ? 'IMEI No' : fieldKey === 'F2' ? 'NIC Serial No' : 'Meter Serial No';
+    const fieldName = customFieldName || (fieldKey === 'F1' ? 'IMEI No' : fieldKey === 'F2' ? 'NIC Serial No' : 'Meter Serial No');
     this.addLog(`[LASER RX] - ${fieldKey} (${fieldName} requested)`, 'INFO');
     this.addLog(`[LASER TX] - ${cleanVal}<CR>`, 'SUCCESS');
 

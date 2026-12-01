@@ -318,7 +318,14 @@ class UnifiedHardwarePortManager {
       const targetPort = comKey || cleanPortName;
       let serverRes = null;
 
-      if (Number(stageId) === 8) {
+      if (role === 'laser') {
+        const stage09Module = await import('../stages/stage09.service');
+        const s9Service = stage09Module.stage09Service || stage09Module.default;
+        serverRes = await s9Service.connectLaserPort({
+          port: targetPort,
+          baudRate: config.baudRate || 9600
+        });
+      } else if (Number(stageId) === 8) {
         const stage08Module = await import('../stages/stage08.service');
         const s8Service = stage08Module.stage08Service || stage08Module.default;
         serverRes = await s8Service.connectOpticalPort({
@@ -331,24 +338,21 @@ class UnifiedHardwarePortManager {
       } else if (Number(stageId) === 9) {
         const stage09Module = await import('../stages/stage09.service');
         const s9Service = stage09Module.stage09Service || stage09Module.default;
-        if (role === 'laser') {
-          serverRes = await s9Service.connectLaserPort({
-            port: targetPort,
-            baudRate: config.baudRate || 9600
-          });
-        } else {
-          serverRes = await s9Service.connectOpticalPort({
-            port: targetPort,
-            baudRate: config.baudRate || 9600,
-            dataBits: config.dataBits || 8,
-            parity: config.parity || 'None',
-            stopBits: config.stopBits || 1
-          });
-        }
+        serverRes = await s9Service.connectOpticalPort({
+          port: targetPort,
+          baudRate: config.baudRate || 9600,
+          dataBits: config.dataBits || 8,
+          parity: config.parity || 'None',
+          stopBits: config.stopBits || 1
+        });
       } else {
         serverRes = await jigService.connectHardware({
+          path: targetPort,
           port: targetPort,
-          baudRate: config.baudRate || 9600
+          baudRate: config.baudRate || 9600,
+          dataBits: config.dataBits || 8,
+          parity: (config.parity || 'None').toLowerCase(),
+          stopBits: config.stopBits || 1
         });
       }
 
@@ -458,16 +462,25 @@ class UnifiedHardwarePortManager {
   async disconnectPort({ role = 'optical', portName = null, stageId = null }) {
     if (role === 'laser') {
       await laserWebSerialService.disconnect();
+      if (this.isServerMachine()) {
+        try {
+          const stage09Module = await import('../stages/stage09.service');
+          const s9 = stage09Module.stage09Service || stage09Module.default;
+          await s9.disconnectLaserPort();
+        } catch (_) { }
+      }
       if (portName) hardwarePortLockService.releaseLock(portName);
       try {
         localStorage.setItem(`zenmeter_laser_was_connected`, 'false');
         localStorage.setItem(`zenmeter_laser_manual_disconnect`, 'true');
+        localStorage.removeItem('zenmeter_laser_port_stage4');
+        localStorage.removeItem('zenmeter_laser_last_port');
       } catch (_) { }
     } else {
       await webSerialService.disconnect();
 
       // If server port connection, also call server disconnect API
-      if (this.isServerMachine() && stageId) {
+      if (this.isServerMachine()) {
         try {
           if (Number(stageId) === 8) {
             const stage08Module = await import('../stages/stage08.service');
@@ -477,6 +490,8 @@ class UnifiedHardwarePortManager {
             const stage09Module = await import('../stages/stage09.service');
             const s9 = stage09Module.stage09Service || stage09Module.default;
             await s9.disconnectOpticalPort({ port: portName });
+          } else {
+            await jigService.disconnectHardware();
           }
         } catch (_) { }
       }
@@ -486,6 +501,8 @@ class UnifiedHardwarePortManager {
       try {
         localStorage.setItem(`${storageKey}_was_connected`, 'false');
         localStorage.setItem(`${storageKey}_manual_disconnect`, 'true');
+        localStorage.removeItem(`${storageKey}_port_stage4`);
+        localStorage.removeItem(`${storageKey}_last_port`);
       } catch (_) { }
     }
   }
@@ -567,6 +584,24 @@ class UnifiedHardwarePortManager {
       return null;
     }
 
+    // Verify if lastPort is still physically present on this machine before restoring!
+    try {
+      const availablePorts = await this.getAvailablePorts(role, stageId);
+      const lastKey = extractComKey(lastPort);
+      const isStillPresent = availablePorts.some(p => {
+        const pKey = extractComKey(p.value);
+        return pKey && lastKey ? pKey === lastKey : p.value === lastPort;
+      });
+
+      if (!isStillPresent) {
+        console.warn(`[UnifiedPortManager] Restore ${role} skipped: port ${lastPort} is not physically connected.`);
+        try {
+          localStorage.setItem(`${storageKey}_was_connected`, 'false');
+        } catch (_) {}
+        return null;
+      }
+    } catch (_) { }
+
     try {
       return await this.connectPort({
         role,
@@ -605,16 +640,43 @@ class UnifiedHardwarePortManager {
     }
   }
 
-  setupDisconnectWatcher(role = 'optical', onUnplugged) {
+  setupDisconnectWatcher(roleOrOptions = 'optical', onUnplugged) {
     if (!this.isSupported()) return () => {};
 
-    const handleDisconnect = async (event) => {
-      const port = event.port || event.target;
-      const targetService = role === 'laser' ? laserWebSerialService : webSerialService;
+    let targetRole = 'all';
+    let callback = null;
 
-      if (targetService.port && (targetService.port === port || !await targetService.checkPortStillConnected?.())) {
-        await this.disconnectPort({ role, portName: targetService.portName });
-        if (onUnplugged) onUnplugged();
+    if (typeof roleOrOptions === 'string') {
+      targetRole = roleOrOptions;
+      callback = onUnplugged;
+    } else if (typeof roleOrOptions === 'object' && roleOrOptions !== null) {
+      callback = roleOrOptions.onDisconnect || roleOrOptions.onUnplugged;
+      targetRole = roleOrOptions.role || 'all';
+    } else if (typeof roleOrOptions === 'function') {
+      callback = roleOrOptions;
+      targetRole = 'all';
+    }
+
+    const handleDisconnect = async (event) => {
+      const port = event?.port || event?.target;
+
+      // Check Laser service
+      if (targetRole === 'all' || targetRole === 'laser') {
+        if (laserWebSerialService.port && (laserWebSerialService.port === port || !await laserWebSerialService.checkPortStillConnected?.())) {
+          const pName = laserWebSerialService.portName;
+          await this.disconnectPort({ role: 'laser', portName: pName });
+          if (callback) callback('laser', pName);
+        }
+      }
+
+      // Check Jig / Optical service
+      if (targetRole === 'all' || targetRole === 'optical' || targetRole === 'jig') {
+        if (webSerialService.port && (webSerialService.port === port || !await webSerialService.checkPortStillConnected?.())) {
+          const pName = webSerialService.portName;
+          const roleToUse = targetRole === 'jig' ? 'jig' : 'optical';
+          await this.disconnectPort({ role: roleToUse, portName: pName });
+          if (callback) callback(roleToUse, pName);
+        }
       }
     };
 

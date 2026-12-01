@@ -23,11 +23,17 @@ router.post('/save', optionalAuth, validateJigSave, Stage04Controller.save);
 router.post('/save-db', optionalAuth, Stage04Controller.jigSaveDb);
 router.get('/records', optionalAuth, Stage04Controller.getRecords);
 
-// Duplicate IMEI Check
+// Duplicate IMEI Check & Dynamic Demo Sequence
 router.post('/check-duplicates', Stage04Controller.checkDuplicates);
+router.get('/next-sequence', Stage04Controller.getNextDemoSequence);
 
-// Laser / Thermal Printer Payload Dispatch
+// Laser / Thermal Printer Payload Dispatch & Status Marking
 router.post('/print', optionalAuth, Stage04Controller.printPayload);
+router.post('/mark-printed', optionalAuth, Stage04Controller.markPrinted);
+
+// QR Code Validation Status Recording
+router.post('/validate-qr', optionalAuth, Stage04Controller.updateQrValidation);
+router.post('/validate-qr-batch', optionalAuth, Stage04Controller.updateBatchQrValidation);
 
 // Reset State
 router.post('/reset', Stage04Controller.reset);

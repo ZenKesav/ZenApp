@@ -64,8 +64,8 @@ const Stage04Controller = {
       const rawData = jig_data || { jig: jig || 'JIG-001', ch: channels };
       const operator = operator_id || req.user?.employee_id || req.user?.id || 'OPERATOR';
       const result = await Stage04Service.saveTelemetryToDb(meter_no || 'NIC_JIG_STAGE_4', stage_id || 4, rawData, operator);
-      return res.status(200).json({ 
-        success: true, 
+      return res.status(200).json({
+        success: true,
         message: result.message || `Jig Test Cycle #${result.cycle_id} saved to DB successfully! (${result.passed_count || 0} PASS NIC Cards assigned UUIDs)`,
         data: result,
         cycle_id: result.cycle_id,
@@ -375,6 +375,105 @@ const Stage04Controller = {
     });
   },
 
+  /**
+   * POST /mark-printed
+   * Updates stage04_nic_print_records setting is_printed = TRUE
+   */
+  async markPrinted(req, res) {
+    const requestId = req.id || req.headers['x-request-id'] || `REQ-${Date.now()}`;
+    try {
+      const { cycle_id, cycle_uuid, channels, operator_id } = req.body || {};
+      const operator = operator_id || req.user?.employee_id || req.user?.id || 'OPERATOR';
+      const result = await Stage04Service.markPrinted(cycle_id, cycle_uuid, channels, operator);
+      return res.status(200).json({
+        success: true,
+        ...result,
+        requestId
+      });
+    } catch (err) {
+      return res.status(400).json({
+        success: false,
+        message: err.message || 'Error updating print status.',
+        error: {
+          code: 'JIG-PRINT-001',
+          message: err.message || 'Error updating print status.'
+        },
+        requestId
+      });
+    }
+  },
+
+  /**
+   * POST /validate-qr
+   * Updates stage04_nic_print_records for single channel QR validation
+   */
+  async updateQrValidation(req, res) {
+    const requestId = req.id || req.headers['x-request-id'] || `REQ-${Date.now()}`;
+    try {
+      const { cycle_id, cycle_uuid, channel_no, nic_sr_no, imei_no, scanned_nic, scanned_imei, status, operator_id } = req.body || {};
+      const operator = operator_id || req.user?.employee_id || req.user?.id || 'OPERATOR';
+      const result = await Stage04Service.updateQrValidation({
+        cycleId: cycle_id,
+        cycleUuid: cycle_uuid,
+        channelNo: channel_no,
+        nicSrNo: nic_sr_no,
+        imeiNo: imei_no,
+        scannedNic: scanned_nic,
+        scannedImei: scanned_imei,
+        status: status || 'PASS',
+        operatorId: operator
+      });
+      return res.status(200).json({
+        success: true,
+        ...result,
+        requestId
+      });
+    } catch (err) {
+      return res.status(400).json({
+        success: false,
+        message: err.message || 'Error saving QR validation.',
+        error: {
+          code: 'JIG-QR-001',
+          message: err.message || 'Error saving QR validation.'
+        },
+        requestId
+      });
+    }
+  },
+
+  /**
+   * POST /validate-qr-batch
+   * Updates stage04_nic_print_records for multiple channels QR validation
+   */
+  async updateBatchQrValidation(req, res) {
+    const requestId = req.id || req.headers['x-request-id'] || `REQ-${Date.now()}`;
+    try {
+      const { cycle_id, cycle_uuid, validations, operator_id } = req.body || {};
+      const operator = operator_id || req.user?.employee_id || req.user?.id || 'OPERATOR';
+      const result = await Stage04Service.updateBatchQrValidation({
+        cycleId: cycle_id,
+        cycleUuid: cycle_uuid,
+        validations: validations || [],
+        operatorId: operator
+      });
+      return res.status(200).json({
+        success: true,
+        ...result,
+        requestId
+      });
+    } catch (err) {
+      return res.status(400).json({
+        success: false,
+        message: err.message || 'Error saving batch QR validation.',
+        error: {
+          code: 'JIG-QR-BATCH-001',
+          message: err.message || 'Error saving batch QR validation.'
+        },
+        requestId
+      });
+    }
+  },
+
   async submitTest(req, res, next) {
     try {
       const operator = req.body?.operator_id || req.user?.id || req.user?.employee_id || 1;
@@ -393,6 +492,20 @@ const Stage04Controller = {
       return res.status(200).json({ success: true, ...status });
     } catch (err) {
       return res.status(400).json({ success: false, message: err.message });
+    }
+  },
+
+  /**
+   * GET /next-sequence
+   * Returns current maximum numeric IMEI in DB to generate unique sequential demo batches
+   */
+  async getNextDemoSequence(req, res) {
+    const requestId = req.id || req.headers['x-request-id'] || `REQ-${Date.now()}`;
+    try {
+      const seq = await Stage04Service.getNextDemoSequence();
+      return res.status(200).json({ success: true, ...seq, requestId });
+    } catch (err) {
+      return res.status(200).json({ success: true, baseImei: '863906069410001', nextStartImei: '863906069415294', requestId });
     }
   }
 };

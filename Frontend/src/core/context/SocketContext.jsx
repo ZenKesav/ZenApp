@@ -9,6 +9,9 @@ export function SocketProvider({ children }) {
   const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
+    if (!SOCKET_CONFIG.url) {
+      return;
+    }
     const s = io(SOCKET_CONFIG.url, {
       reconnectionAttempts: SOCKET_CONFIG.reconnectAttempts,
       reconnectionDelay: SOCKET_CONFIG.reconnectDelay

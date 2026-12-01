@@ -83,7 +83,6 @@ class WebSerialService {
       const reg = this.getDeviceRegistry();
       const cleanName = assignedName.trim();
       reg[`${vid}_${pid}_${index}`] = cleanName;
-      if (vid && pid) reg[`${vid}_${pid}`] = cleanName;
       const comMatch = cleanName.match(/COM\d+/i);
       if (comMatch) reg[`port_${index}`] = `USB Serial Port (${comMatch[0].toUpperCase()})`;
       localStorage.setItem('zenmeter_paired_ports_registry', JSON.stringify(reg));
@@ -95,7 +94,7 @@ class WebSerialService {
     const pid = info.usbProductId || 0;
     if (!vid && !pid) return ''; // Skip ghost/disconnected device with no VID/PID
     const reg = this.getDeviceRegistry();
-    const registeredName = reg[`${vid}_${pid}_${index}`] || reg[`${vid}_${pid}`] || reg[`port_${index}`];
+    const registeredName = reg[`${vid}_${pid}_${index}`] || reg[`port_${index}`];
 
     let baseName = null;
     if (vid === 0x10C4) baseName = 'Silicon Labs CP210x USB to UART Bridge';

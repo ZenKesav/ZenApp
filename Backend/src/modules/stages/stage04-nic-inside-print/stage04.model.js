@@ -33,25 +33,32 @@ const Stage04Model = {
       if (client) {
         await client.query('BEGIN');
 
-        // Step 1: Fetch existing IMEIs from stage04_nic_print_records to check duplicates
+        // Step 1: Fetch existing IMEIs and NIC serial numbers from stage04_nic_print_records to check duplicates
         const existingImeiRes = await client.query(
           `SELECT DISTINCT imei_no FROM stage04_nic_print_records WHERE imei_no IS NOT NULL AND TRIM(imei_no) != ''`
         );
         const dbImeiSet = new Set(existingImeiRes.rows.map(r => String(r.imei_no).trim()));
-        const seenBatchImeis = new Set();
 
-        // Step 2: Fetch maximum numeric suffix for ZMRDNIC UUID sequence
-        let maxNum = 0;
-        const maxRes = await client.query(
-          `SELECT nic_serial_no FROM stage04_nic_print_records WHERE nic_serial_no LIKE 'ZMRDNIC%' ORDER BY record_id DESC LIMIT 500`
+        const existingNicRes = await client.query(
+          `SELECT DISTINCT nic_serial_no FROM stage04_nic_print_records WHERE nic_serial_no IS NOT NULL AND TRIM(nic_serial_no) != ''`
         );
-        if (maxRes.rows && maxRes.rows.length > 0) {
-          for (const row of maxRes.rows) {
+        const dbNicSet = new Set(existingNicRes.rows.map(r => String(r.nic_serial_no).trim()));
+
+        const seenBatchImeis = new Set();
+        const seenBatchNics = new Set();
+
+        // Step 2: Fetch maximum numeric suffix for AII UUID sequence
+        let maxAiiNum = 123434;
+        const maxAiiRes = await client.query(
+          `SELECT nic_serial_no FROM stage04_nic_print_records WHERE nic_serial_no ~* '^AII[0-9]+$' ORDER BY record_id DESC LIMIT 500`
+        );
+        if (maxAiiRes.rows && maxAiiRes.rows.length > 0) {
+          for (const row of maxAiiRes.rows) {
             if (row.nic_serial_no) {
-              const match = row.nic_serial_no.match(/ZMRDNIC(\d+)/i);
+              const match = row.nic_serial_no.match(/AII(\d+)/i);
               if (match) {
                 const val = parseInt(match[1], 10);
-                if (val > maxNum) maxNum = val;
+                if (val > maxAiiNum) maxAiiNum = val;
               }
             }
           }
@@ -64,59 +71,96 @@ const Stage04Model = {
         const cycleId = parseInt(maxCycleRes.rows[0].next_cycle_id, 10);
         const cycleUuid = `ZMRJIG${String(cycleId).padStart(4, '0')}`;
 
-        // Step 4: Process channels - assign sequential UUIDs ONLY to new, unique IMEIs
+        // Step 4: Process channels - assign sequential UUIDs ONLY to new, unique IMEIs / NICs
         const savedNicCards = [];
+        const duplicateChannels = [];
         const updatedChannels = rawChannels.map(c => {
           const isPassOrCon = c.st === 'PASS' || c.st === 'CON';
           const imeiVal = c.imei ? String(c.imei).trim() : null;
+          let candidateNic = c.nic_sr_no
+            ? String(c.nic_sr_no).replace(/^NIC-ZM-/i, '').trim()
+            : (c.nic_uuid ? String(c.nic_uuid).replace(/^NIC-ZM-/i, '').trim() : null);
+
+          if (!candidateNic && imeiVal) {
+            maxAiiNum++;
+            candidateNic = `AII${String(maxAiiNum).padStart(9, '0')}`;
+          }
 
           if (isPassOrCon) {
             if (!imeiVal) {
-              return { ...c, st: 'FAIL', nic_uuid: null };
+              return { ...c, st: 'FAIL', nic_uuid: null, isDuplicate: false, isSavedToDb: false, failure_reason: 'Missing IMEI' };
             }
 
-            if (dbImeiSet.has(imeiVal) || seenBatchImeis.has(imeiVal)) {
+            const isImeiDup = dbImeiSet.has(imeiVal) || seenBatchImeis.has(imeiVal);
+            const isNicDup = candidateNic && (dbNicSet.has(candidateNic) || seenBatchNics.has(candidateNic));
+
+            if (isImeiDup || isNicDup) {
+              const dupReason = isImeiDup && isNicDup
+                ? 'Duplicate IMEI & NIC Serial Number already exist in DB'
+                : isImeiDup
+                  ? 'Duplicate IMEI already exists in DB'
+                  : 'Duplicate NIC Serial Number already exists in DB';
+
+              duplicateChannels.push({ channel: c.ch, imei: imeiVal, nic_sr_no: candidateNic, reason: dupReason });
               return {
                 ...c,
                 st: 'DUPLICATE',
-                nic_uuid: null,
+                nic_sr_no: candidateNic,
+                nic_uuid: candidateNic,
                 isDuplicate: true,
-                message: 'Duplicate IMEI detected'
+                isSavedToDb: false,
+                failure_reason: dupReason,
+                message: dupReason
               };
             }
 
             seenBatchImeis.add(imeiVal);
-            maxNum++;
-            const nicSrNo = c.nic_sr_no
-              ? String(c.nic_sr_no).replace(/^NIC-ZM-/i, '').trim()
-              : (c.nic_uuid ? String(c.nic_uuid).replace(/^NIC-ZM-/i, '').trim() : (imeiVal || String(maxNum)));
+            if (candidateNic) seenBatchNics.add(candidateNic);
+
+            if (!candidateNic) {
+              maxAiiNum++;
+              candidateNic = `AII${String(maxAiiNum).padStart(9, '0')}`;
+            }
+            const nicSrNo = candidateNic;
             savedNicCards.push({ channel: c.ch, nic_sr_no: nicSrNo, nic_uuid: nicSrNo, imei: imeiVal });
-            return { ...c, st: 'PASS', nic_sr_no: nicSrNo, nic_uuid: nicSrNo, isDuplicate: false };
+            return {
+              ...c,
+              st: 'PASS',
+              nic_sr_no: nicSrNo,
+              nic_uuid: nicSrNo,
+              isDuplicate: false,
+              isSavedToDb: true
+            };
           }
 
-          return { ...c, st: c.st === 'FAIL' ? 'FAIL' : 'NCON', nic_sr_no: null, nic_uuid: null };
+          return { ...c, st: c.st === 'FAIL' ? 'FAIL' : 'NCON', nic_sr_no: null, nic_uuid: null, isDuplicate: false, isSavedToDb: false };
         });
 
         const totalChannels = rawChannels.length;
         const passedCount = savedNicCards.length;
         const connectedCount = rawChannels.filter(c => c.st === 'PASS' || c.st === 'CON').length;
-        const failedCount = rawChannels.filter(c => c.st === 'FAIL').length;
+        const failedCount = rawChannels.filter(c => c.st === 'FAIL' || c.st === 'DUPLICATE').length;
 
-        // Step 5: Save each channel test directly into stage04_nic_print_records
+        // Step 5: Save each NEW channel test directly into stage04_nic_print_records
         for (const c of updatedChannels) {
+          // If channel is duplicate, skip inserting a new record into stage04_nic_print_records
+          if (c.isDuplicate) {
+            continue;
+          }
+
           const nicSrNo = c.nic_sr_no
             ? String(c.nic_sr_no).replace(/^NIC-ZM-/i, '').trim()
             : (c.nic_uuid ? String(c.nic_uuid).replace(/^NIC-ZM-/i, '').trim() : (c.imei ? String(c.imei).trim() : `CH${c.ch}_${cycleUuid}`));
           const imeiVal = c.imei ? String(c.imei).trim() : null;
-          const status = c.st === 'PASS' ? 'PASS' : (c.st === 'DUPLICATE' ? 'FAIL' : 'FAIL');
+          const status = c.st === 'PASS' ? 'PASS' : 'FAIL';
 
           await client.query(
             `INSERT INTO stage04_nic_print_records (
                cycle_id, cycle_uuid, channel_no, jig_id, laser_machine_id,
                nic_serial_no, imei_no, hwv, fwv, sig,
                total_channels, connected_count, passed_channels, failed_channels,
-               test_status, failure_reason, operator_id, created_at
-             ) VALUES ($1, $2, $3, $4, 'LASER-01', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, CURRENT_TIMESTAMP)`,
+               test_status, failure_reason, operator_id, is_printed, is_qr_validated, created_at
+             ) VALUES ($1, $2, $3, $4, 'LASER-01', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, FALSE, FALSE, CURRENT_TIMESTAMP)`,
             [
               cycleId,
               cycleUuid,
@@ -173,6 +217,8 @@ const Stage04Model = {
           cycle_id: cycleId,
           cycle_uuid: cycleUuid,
           saved_channels: savedNicCards.length,
+          duplicate_channels: duplicateChannels,
+          has_duplicates: duplicateChannels.length > 0,
           nic_cards: savedNicCards,
           channels: updatedChannels
         };
@@ -380,6 +426,234 @@ const Stage04Model = {
     } catch (err) {
       console.error('[Stage04Model] getJigRecords error:', err.message);
       return [];
+    } finally {
+      if (client) {
+        try { client.release(); } catch (e) { }
+      }
+    }
+  },
+
+  /**
+   * Mark all or specified channels of a cycle as PRINTED in stage04_nic_print_records
+   */
+  async markPrinted(cycleId, cycleUuid, channels = [], operatorId = null) {
+    let client = null;
+    if (db.pool) {
+      try { client = await db.pool.connect(); } catch (e) { client = null; }
+    }
+    try {
+      const cleanCycleId = cycleId ? parseInt(cycleId, 10) : null;
+      const cleanCycleUuid = cycleUuid ? String(cycleUuid).trim() : null;
+      const chArray = Array.isArray(channels) && channels.length > 0 ? channels.map(Number).filter(n => !isNaN(n)) : [];
+
+      if (client) {
+        if (chArray.length > 0) {
+          const res = await client.query(
+            `UPDATE stage04_nic_print_records
+             SET is_printed = TRUE,
+                 is_print_verified = TRUE,
+                 printed_at = CURRENT_TIMESTAMP
+             WHERE (
+               (cycle_id IS NOT NULL AND cycle_id = $1) OR 
+               (cycle_uuid IS NOT NULL AND cycle_uuid = $2)
+             ) AND channel_no = ANY($3::int[])
+             RETURNING record_id, channel_no, nic_serial_no, imei_no, is_printed`,
+            [cleanCycleId || 0, cleanCycleUuid || '', chArray]
+          );
+          return {
+            success: true,
+            message: `Updated ${res.rowCount || 0} channel(s) to PRINTED in DB.`,
+            updatedCount: res.rowCount || 0,
+            records: res.rows
+          };
+        } else {
+          const res = await client.query(
+            `UPDATE stage04_nic_print_records
+             SET is_printed = TRUE,
+                 is_print_verified = TRUE,
+                 printed_at = CURRENT_TIMESTAMP
+             WHERE (
+               (cycle_id IS NOT NULL AND cycle_id = $1) OR 
+               (cycle_uuid IS NOT NULL AND cycle_uuid = $2)
+             )
+             RETURNING record_id, channel_no, nic_serial_no, imei_no, is_printed`,
+            [cleanCycleId || 0, cleanCycleUuid || '']
+          );
+          return {
+            success: true,
+            message: `Updated all channels of cycle #${cleanCycleId || cleanCycleUuid} to PRINTED in DB.`,
+            updatedCount: res.rowCount || 0,
+            records: res.rows
+          };
+        }
+      } else {
+        return { success: true, message: 'Printed status marked (local fallback).' };
+      }
+    } catch (err) {
+      console.error('[Stage04Model] markPrinted error:', err.message);
+      throw {
+        code: 'JIG-PRINT-DB-001',
+        message: err.message || 'Database error while marking print status.'
+      };
+    } finally {
+      if (client) {
+        try { client.release(); } catch (e) { }
+      }
+    }
+  },
+
+  /**
+   * Update QR Validation status for a single channel in stage04_nic_print_records
+   */
+  async updateQrValidation({ cycleId, cycleUuid, channelNo, nicSrNo, imeiNo, scannedNic, scannedImei, status, operatorId }) {
+    let client = null;
+    if (db.pool) {
+      try { client = await db.pool.connect(); } catch (e) { client = null; }
+    }
+    try {
+      const cleanCycleId = cycleId ? parseInt(cycleId, 10) : null;
+      const cleanCycleUuid = cycleUuid ? String(cycleUuid).trim() : null;
+      const cleanChannelNo = channelNo ? parseInt(channelNo, 10) : null;
+      const cleanNic = nicSrNo ? String(nicSrNo).replace(/^NIC-ZM-/i, '').trim() : '';
+      const cleanImei = imeiNo ? String(imeiNo).trim() : '';
+      const isPass = status === 'PASS' || status === 'MATCHED';
+      const readBackPayload = JSON.stringify({
+        scannedNic: scannedNic || '',
+        scannedImei: scannedImei || '',
+        validatedAt: new Date().toISOString()
+      });
+
+      if (client) {
+        const res = await client.query(
+          `UPDATE stage04_nic_print_records
+           SET is_qr_validated = TRUE,
+               qr_validation_status = $1,
+               barcode_read_back = $2,
+               qr_validated_at = CURRENT_TIMESTAMP
+           WHERE (
+             (cycle_id IS NOT NULL AND cycle_id = $3 AND channel_no = $4)
+             OR (cycle_uuid IS NOT NULL AND cycle_uuid = $5 AND channel_no = $4)
+             OR (nic_serial_no IS NOT NULL AND nic_serial_no = $6)
+             OR (imei_no IS NOT NULL AND imei_no = $7)
+           )
+           RETURNING record_id, channel_no, nic_serial_no, imei_no, qr_validation_status, is_qr_validated`,
+          [
+            isPass ? 'PASS' : 'MISMATCH',
+            readBackPayload,
+            cleanCycleId || 0,
+            cleanChannelNo || 0,
+            cleanCycleUuid || '',
+            cleanNic,
+            cleanImei
+          ]
+        );
+        return {
+          success: true,
+          message: `QR validation status ${isPass ? 'PASS' : 'MISMATCH'} updated for channel ${cleanChannelNo || cleanNic || cleanImei}.`,
+          updatedCount: res.rowCount || 0,
+          records: res.rows
+        };
+      } else {
+        return { success: true, message: 'QR validation saved (fallback).' };
+      }
+    } catch (err) {
+      console.error('[Stage04Model] updateQrValidation error:', err.message);
+      throw {
+        code: 'JIG-QR-DB-001',
+        message: err.message || 'Database error while saving QR validation.'
+      };
+    } finally {
+      if (client) {
+        try { client.release(); } catch (e) { }
+      }
+    }
+  },
+
+  /**
+   * Update Batch QR Validations for multiple channels at once
+   */
+  async updateBatchQrValidation({ cycleId, cycleUuid, validations = [], operatorId }) {
+    if (!Array.isArray(validations) || validations.length === 0) {
+      return { success: true, updatedCount: 0 };
+    }
+    const results = [];
+    for (const v of validations) {
+      try {
+        const res = await this.updateQrValidation({
+          cycleId: cycleId || v.cycle_id,
+          cycleUuid: cycleUuid || v.cycle_uuid,
+          channelNo: v.channel || v.ch,
+          nicSrNo: v.nic_sr_no,
+          imeiNo: v.imei,
+          scannedNic: v.scanned_nic,
+          scannedImei: v.scanned_imei,
+          status: v.status || 'PASS',
+          operatorId
+        });
+        results.push(res);
+      } catch (err) {
+        console.warn(`[Stage04Model] Channel validation notice:`, err.message);
+      }
+    }
+    return {
+      success: true,
+      updatedCount: results.length,
+      message: `Successfully updated QR validation for ${results.length} channel(s).`
+    };
+  },
+
+  /**
+   * Fetch current maximum numeric IMEI and AII NIC number in stage04_nic_print_records
+   * to automatically generate fresh unique numbers for demo tests without duplicates.
+   */
+  async getNextDemoSequence() {
+    let client = null;
+    if (db.pool) {
+      try { client = await db.pool.connect(); } catch (e) { client = null; }
+    }
+    const DEFAULT_BASE_IMEI = '863906069415309';
+    const DEFAULT_BASE_NIC_NUM = 123434;
+    try {
+      let maxImei = BigInt(DEFAULT_BASE_IMEI);
+      let maxNicNum = DEFAULT_BASE_NIC_NUM;
+
+      if (client) {
+        const res = await client.query(
+          `SELECT COALESCE(MAX(CAST(imei_no AS BIGINT)), 863906069415309) AS max_imei FROM stage04_nic_print_records WHERE imei_no ~ '^[0-9]{10,20}$'`
+        );
+        if (res.rows && res.rows[0] && res.rows[0].max_imei) {
+          const val = BigInt(res.rows[0].max_imei);
+          if (val > maxImei) maxImei = val;
+        }
+
+        const nicRes = await client.query(
+          `SELECT nic_serial_no FROM stage04_nic_print_records WHERE nic_serial_no ~* '^AII[0-9]+$' ORDER BY record_id DESC LIMIT 200`
+        );
+        if (nicRes.rows && nicRes.rows.length > 0) {
+          for (const r of nicRes.rows) {
+            const m = r.nic_serial_no ? r.nic_serial_no.match(/AII(\d+)/i) : null;
+            if (m) {
+              const num = parseInt(m[1], 10);
+              if (num > maxNicNum) maxNicNum = num;
+            }
+          }
+        }
+      }
+
+      return {
+        baseImei: maxImei.toString(),
+        nextStartImei: (maxImei + 1n).toString(),
+        baseNicNum: maxNicNum,
+        nextStartNic: `AII${String(maxNicNum + 1).padStart(9, '0')}`
+      };
+    } catch (err) {
+      console.warn('[Stage04Model] getNextDemoSequence notice:', err.message);
+      return {
+        baseImei: DEFAULT_BASE_IMEI,
+        nextStartImei: (BigInt(DEFAULT_BASE_IMEI) + 1n).toString(),
+        baseNicNum: DEFAULT_BASE_NIC_NUM,
+        nextStartNic: 'AII000123435'
+      };
     } finally {
       if (client) {
         try { client.release(); } catch (e) { }
