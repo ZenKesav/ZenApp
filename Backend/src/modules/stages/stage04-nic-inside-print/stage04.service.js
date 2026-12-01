@@ -81,8 +81,8 @@ const Stage04Service = {
   /**
    * Check array of IMEIs against DB for existing duplicates
    */
-  async checkDuplicateImeis(imeiList = []) {
-    return await Stage04Model.checkDuplicateImeis(imeiList);
+  async checkDuplicateImeis(imeiList = [], nicList = []) {
+    return await Stage04Model.checkDuplicateImeis(imeiList, nicList);
   },
 
   /**

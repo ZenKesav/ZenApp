@@ -343,6 +343,7 @@ export default function ProductionOverview() {
   const paginatedRecords = filteredRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const isStage9Selected = String(stageFilter) === '9' || String(stageFilter) === '7';
+  const isStage4Selected = String(stageFilter) === '4';
   const isAllStagesView = !stageFilter;
   const overviewColCount = isStage9Selected ? 9 : (isAllStagesView ? 7 : 8);
 
@@ -386,13 +387,15 @@ export default function ProductionOverview() {
       <div className="row mb-4">
         <div className="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
           <div>
-            <h1 className="fs-3 mb-0 fw-bold text-dark d-flex align-items-center gap-2">
-              <i className="ti ti-cpu text-primary"></i>
-              {stageFilter
-                ? `Stage ${stageFilter} Production View`
-                : !isFullAccess && assignedStageNumbers.length > 0
-                  ? 'Assigned Stages Production View'
-                  : 'All Factory Production Stages'}
+            <h1 className={`${isStage4Selected ? 'fs-4' : 'fs-3'} mb-0 fw-bold text-dark d-flex align-items-center gap-2`}>
+              {!isStage4Selected && <i className="ti ti-cpu text-primary"></i>}
+              {isStage4Selected
+                ? 'Production View'
+                : stageFilter
+                  ? `Stage ${stageFilter} Production View`
+                  : !isFullAccess && assignedStageNumbers.length > 0
+                    ? 'Assigned Stages Production View'
+                    : 'All Factory Production Stages'}
             </h1>
           </div>
         </div>
@@ -498,8 +501,17 @@ export default function ProductionOverview() {
                   <tr>
                     <th style={{ width: '60px' }} className="text-center">S.No</th>
                     <th>Cycle / Work ID</th>
-                    <th>Current Stage</th>
-                    {!isAllStagesView && <th>Details / Channels</th>}
+                    {isStage4Selected ? (
+                      <>
+                        <th>QR Status</th>
+                        <th>Print Status</th>
+                      </>
+                    ) : (
+                      <>
+                        <th>Current Stage</th>
+                        {!isAllStagesView && <th>Details / Channels</th>}
+                      </>
+                    )}
                     <th>Operator / User</th>
                     <th>Status</th>
                     <th>Saved Timestamp</th>
@@ -579,31 +591,73 @@ export default function ProductionOverview() {
                       <tr key={r.id || r.cycle_uuid || `cycle-${index}`}>
                         <td className="text-center fw-bold text-muted">{serialNoIndex}</td>
                         <td>
-                          <span className="badge bg-light text-primary border font-mono px-2.5 py-1">
+                          <span className="text-primary fw-bold font-mono">
                             {isStage09Rec
                               ? (r.work_id || activeWorkForm?.form_id || 'WORK-STG9-001')
                               : (r.cycle_uuid || `ZMRJIG${String(r.cycle_id || 1).padStart(4, '0')}`)}
                           </span>
                         </td>
-                        <td>
-                          <div className="d-inline-flex align-items-center gap-1.5 fw-semibold text-dark">
-                            <i className={`ti ${isStage09Rec ? 'ti-printer' : 'ti-cpu'} text-primary fs-6`}></i>
-                            <span>{stageLabel}</span>
-                          </div>
-                        </td>
-                        {!isAllStagesView && (
-                          <td>
-                            {isStage09Rec ? (
-                              <span className="badge bg-primary-subtle text-primary fw-bold font-mono px-2.5 py-1">
-                                Sr.No: {r.meter_serial_no || '-'}
+                        {isStage4Selected && !isStage09Rec ? (() => {
+                          const cards = r.nic_cards || r.channels || [];
+                          const totalCards = cards.length || r.connected_count || passedCnt || 8;
+                          const printedCnt = r.printed_count !== undefined
+                            ? r.printed_count
+                            : cards.filter(cd => cd.is_printed || cd.is_print_verified).length;
+                          const qrValCnt = r.qr_validated_count !== undefined
+                            ? r.qr_validated_count
+                            : cards.filter(cd => cd.is_qr_validated).length;
+
+                          const getFractionText = (cnt, total, zeroLabel) => {
+                            if (total > 0 && cnt >= total) {
+                              return (
+                                <span className="text-success font-mono fw-bold">
+                                  {cnt}/{total}
+                                </span>
+                              );
+                            }
+                            if (cnt > 0) {
+                              return (
+                                <span className="text-danger font-mono fw-bold">
+                                  {cnt}/{total}
+                                </span>
+                              );
+                            }
+                            return (
+                              <span className="text-warning-emphasis fw-semibold">
+                                {zeroLabel}
                               </span>
-                            ) : (
-                              <span className="badge bg-primary-subtle text-primary fw-bold px-2.5 py-1.5">
-                                <i className="ti ti-cpu me-1"></i>
-                                {passedCnt} / {totalCnt} Channels Passed
-                              </span>
+                            );
+                          };
+
+                          return (
+                            <>
+                              <td>{getFractionText(qrValCnt, totalCards, 'Not Validated')}</td>
+                              <td>{getFractionText(printedCnt, totalCards, 'Pending')}</td>
+                            </>
+                          );
+                        })() : (
+                          <>
+                            <td>
+                              <div className="d-inline-flex align-items-center gap-1.5 fw-semibold text-dark">
+                                <i className={`ti ${isStage09Rec ? 'ti-printer' : 'ti-cpu'} text-primary fs-6`}></i>
+                                <span>{stageLabel}</span>
+                              </div>
+                            </td>
+                            {!isAllStagesView && (
+                              <td>
+                                {isStage09Rec ? (
+                                  <span className="badge bg-primary-subtle text-primary fw-bold font-mono px-2.5 py-1">
+                                    Sr.No: {r.meter_serial_no || '-'}
+                                  </span>
+                                ) : (
+                                  <span className="badge bg-primary-subtle text-primary fw-bold px-2.5 py-1.5">
+                                    <i className="ti ti-cpu me-1"></i>
+                                    {passedCnt} / {totalCnt} Channels Passed
+                                  </span>
+                                )}
+                              </td>
                             )}
-                          </td>
+                          </>
                         )}
                         <td>
                           <div className="d-flex align-items-center gap-1.5">
@@ -614,8 +668,8 @@ export default function ProductionOverview() {
                           </div>
                         </td>
                         <td>
-                          <span className="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 fw-bold">
-                            <i className="ti ti-circle-check me-1"></i>
+                          <span className="text-success fw-bold d-inline-flex align-items-center gap-1">
+                            <i className="ti ti-circle-check"></i>
                             {r.status || 'PASS'}
                           </span>
                         </td>

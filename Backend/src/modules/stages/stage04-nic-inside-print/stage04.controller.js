@@ -278,9 +278,9 @@ const Stage04Controller = {
    */
   async checkDuplicates(req, res) {
     const requestId = req.id || req.headers['x-request-id'] || `REQ-${Date.now()}`;
-    const { imeis } = req.body || {};
+    const { imeis, nic_sr_nos } = req.body || {};
     try {
-      const duplicates = await Stage04Service.checkDuplicateImeis(imeis || []);
+      const duplicates = await Stage04Service.checkDuplicateImeis(imeis || [], nic_sr_nos || []);
       return res.status(200).json({
         success: true,
         duplicates,

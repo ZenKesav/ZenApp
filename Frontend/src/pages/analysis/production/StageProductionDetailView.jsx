@@ -166,29 +166,22 @@ export default function StageProductionDetailView() {
   return (
     <div className="container-fluid px-0 pb-4 font-sans">
       {/* Top Header Summary Card */}
-      <div className="card border shadow-sm p-4 mb-4 rounded-3 bg-white">
+      <div className="card border shadow-sm p-3 mb-4 rounded-3 bg-white">
         <div className="d-flex align-items-center justify-content-between flex-wrap gap-3">
           <div className="d-flex align-items-center gap-3">
             <div
-              className="bg-primary text-white rounded-3 d-flex align-items-center justify-content-center fw-bold fs-3 shadow-sm"
-              style={{ width: '56px', height: '56px' }}
+              className="bg-primary text-white rounded-3 d-flex align-items-center justify-content-center fw-bold fs-4 shadow-sm"
+              style={{ width: '42px', height: '42px' }}
             >
               <i className={`ti ${isMeterPrintRecord ? 'ti-printer' : 'ti-cpu'}`}></i>
             </div>
             <div>
-              <div className="d-flex align-items-center gap-2 flex-wrap mb-1">
-                <h3 className="mb-0 text-dark fw-bold">
+              <div className="d-flex align-items-center gap-2 flex-wrap mb-0.5">
+                <h5 className="mb-0 text-dark fw-bold fs-5">
                   {isMeterPrintRecord
                     ? `Meter S/N: ${record.meter_serial_no}`
                     : `Cycle ID: ${record.cycle_uuid || `ZMRJIG${String(record.cycle_id || record.id).padStart(4, '0')}`}`}
-                </h3>
-                <span className="badge bg-primary text-white font-mono px-2.5 py-1 fs-6">
-                  Stage #{effectiveStageId}
-                </span>
-                <span className="badge bg-success-subtle text-success border border-success px-2.5 py-1 fs-6">
-                  <i className="ti ti-circle-check me-1"></i>
-                  {record.status || 'PASS'}
-                </span>
+                </h5>
                 {isMeterPrintRecord && (
                   <span
                     className={`badge px-2.5 py-1 fs-6 ${
@@ -203,22 +196,18 @@ export default function StageProductionDetailView() {
                 )}
               </div>
               <div className="text-secondary small d-flex align-items-center gap-2 flex-wrap">
-                <span>{effectiveStageName}</span>
                 {effectiveWorkId && effectiveWorkId !== '-' && (
-                  <>
-                    <span>&bull;</span>
-                    <span>
-                      Work ID: <strong className="text-primary font-mono">{effectiveWorkId}</strong>
-                    </span>
-                  </>
+                  <span>
+                    Work ID: <strong className="text-primary font-mono">{effectiveWorkId}</strong>
+                  </span>
+                )}
+                {effectiveWorkId && effectiveWorkId !== '-' && effectiveBatchNo && effectiveBatchNo !== '-' && (
+                  <span>&bull;</span>
                 )}
                 {effectiveBatchNo && effectiveBatchNo !== '-' && (
-                  <>
-                    <span>&bull;</span>
-                    <span>
-                      Batch: <strong className="text-dark font-mono">{effectiveBatchNo}</strong>
-                    </span>
-                  </>
+                  <span>
+                    Batch: <strong className="text-dark font-mono">{effectiveBatchNo}</strong>
+                  </span>
                 )}
               </div>
             </div>
@@ -264,10 +253,6 @@ export default function StageProductionDetailView() {
               <strong className="text-dark font-mono">{effectiveBatchNo}</strong>
             </div>
             <div className="col-12 col-sm-6 col-md-3">
-              <span className="text-muted small d-block mb-1">Manufacturing Date (MM/YYYY)</span>
-              <strong className="text-dark font-mono">{effectiveMonthYear}</strong>
-            </div>
-            <div className="col-12 col-sm-6 col-md-3">
               <span className="text-muted small d-block mb-1">Production Stage</span>
               <strong className="text-dark">{effectiveStageName}</strong>
             </div>
@@ -297,44 +282,35 @@ export default function StageProductionDetailView() {
               <span className="text-muted small d-block mb-1">Record Saved Timestamp</span>
               <strong className="text-secondary font-mono small">{formatDateTime(record.created_at)}</strong>
             </div>
-          </div>
-
-          {(workForm || record.work_created_by || record.work_created_at) && (
-            <div className="row g-3 mt-2 pt-3 border-top">
-              <div className="col-md-6">
-                <div className="p-3 bg-light rounded-3 border h-100">
-                  <div className="d-flex align-items-center justify-content-between">
-                    <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-0.5 font-sans fw-semibold">
-                      <i className="ti ti-user-plus me-1"></i>CREATED BY
-                    </span>
-                    <span className="font-mono text-secondary small">
-                      <i className="ti ti-calendar me-1"></i>
-                      {formatDateTime(record.work_created_at || workForm?.created_at || record.created_at)}
-                    </span>
-                  </div>
-                  <div className="fw-bold text-dark mt-2 fs-6">
+            {(workForm || record.work_created_by || record.work_created_at) && (
+              <>
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Created By</span>
+                  <strong className="text-dark">
                     {record.work_created_by || workForm?.created_by || 'AdminIT (EMP001)'}
-                  </div>
+                  </strong>
                 </div>
-              </div>
-              <div className="col-md-6">
-                <div className="p-3 bg-light rounded-3 border h-100">
-                  <div className="d-flex align-items-center justify-content-between">
-                    <span className="badge bg-success-subtle text-success border border-success-subtle px-2 py-0.5 font-sans fw-semibold">
-                      <i className="ti ti-refresh me-1"></i>LAST UPDATED BY
-                    </span>
-                    <span className="font-mono text-secondary small">
-                      <i className="ti ti-clock me-1"></i>
-                      {formatDateTime(record.work_updated_at || workForm?.updated_at || workForm?.created_at || record.created_at)}
-                    </span>
-                  </div>
-                  <div className="fw-bold text-dark mt-2 fs-6">
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Created At</span>
+                  <strong className="text-secondary font-mono small">
+                    {formatDateTime(record.work_created_at || workForm?.created_at || record.created_at)}
+                  </strong>
+                </div>
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Updated By</span>
+                  <strong className="text-dark">
                     {record.work_updated_by || workForm?.updated_by || workForm?.created_by || 'AdminIT (EMP001)'}
-                  </div>
+                  </strong>
                 </div>
-              </div>
-            </div>
-          )}
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Updated At</span>
+                  <strong className="text-secondary font-mono small">
+                    {formatDateTime(record.work_updated_at || workForm?.updated_at || workForm?.created_at || record.created_at)}
+                  </strong>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -434,29 +410,58 @@ export default function StageProductionDetailView() {
                 8-Channel Hardware Telemetry Output ({record.cycle_uuid || `ZMRJIG${String(record.cycle_id || 1).padStart(4, '0')}`})
               </h5>
             </div>
-            <span className="badge bg-success-subtle text-success border border-success px-2.5 py-1.5 fw-semibold">
-              <i className="ti ti-check me-1"></i>
-              {record.passed_channels !== undefined
-                ? record.passed_channels
-                : (record.channels || []).filter(c => c.status === 'PASS').length}{' '}
-              / {record.total_channels || 8} Channels Passed
-            </span>
+            <div className="d-flex align-items-center gap-2 flex-wrap">
+              {(() => {
+                const chListAll = record.channels || record.nic_cards || [];
+                const printedCnt = record.printed_count !== undefined
+                  ? record.printed_count
+                  : chListAll.filter(c => c.is_printed || c.is_print_verified).length;
+                const totalCnt = chListAll.length || record.total_channels || 8;
+                const qrValCnt = record.qr_validated_count !== undefined
+                  ? record.qr_validated_count
+                  : chListAll.filter(c => c.is_qr_validated).length;
+                return (
+                  <>
+                    <span className={`badge px-2.5 py-1.5 fw-semibold ${printedCnt > 0 ? 'bg-primary-subtle text-primary border border-primary-subtle' : 'bg-warning-subtle text-warning-emphasis border border-warning-subtle'}`}>
+                      <i className={`ti ${printedCnt > 0 ? 'ti-printer' : 'ti-clock'} me-1`}></i>
+                      {printedCnt > 0 ? `${printedCnt} / ${totalCnt} Printed` : 'Print Pending'}
+                    </span>
+                    {qrValCnt > 0 && (
+                      <span className="badge bg-info-subtle text-info border border-info-subtle px-2.5 py-1.5 fw-semibold">
+                        <i className="ti ti-qrcode me-1"></i>
+                        {qrValCnt} / {totalCnt} QR Validated
+                      </span>
+                    )}
+                  </>
+                );
+              })()}
+              <span className="badge bg-success-subtle text-success border border-success px-2.5 py-1.5 fw-semibold">
+                <i className="ti ti-check me-1"></i>
+                {record.passed_channels !== undefined
+                  ? record.passed_channels
+                  : (record.channels || record.nic_cards || []).filter(c => c.status === 'PASS').length}{' '}
+                / {record.total_channels || 8} Channels Passed
+              </span>
+            </div>
           </div>
           <div className="card-body p-4">
             <div className="row g-3">
               {[1, 2, 3, 4, 5, 6, 7, 8].map(chNo => {
-                const chList = record.channels || [];
-                const chData = chList.find(c => c.channel_no === chNo || c.ch === chNo) || {};
+                const chList = record.channels || record.nic_cards || [];
+                const chData = chList.find(c => Number(c.channel_no || c.ch) === chNo) || {};
 
                 const statusStr = chData.status || 'NCON';
                 const isPass = statusStr === 'PASS' || statusStr === 'CON';
                 const isDup = statusStr === 'DUPLICATE';
 
-                const nicUuid = chData.nic_uuid || (isPass ? `ZMRDNIC000${chNo}` : '-');
-                const imeiVal = chData.imei || '-';
+                const nicUuid = chData.nic_uuid || chData.nic_serial_no || (isPass ? `ZMRDNIC000${chNo}` : '-');
+                const imeiVal = chData.imei || chData.imei_no || '-';
                 const hwvVal = chData.hwv || (isPass ? 'v1.2' : '-');
                 const fwvVal = chData.fwv || (isPass ? 'v2.0' : '-');
                 const sigVal = chData.sig || (isPass ? '-65dBm' : '-');
+                const isChPrinted = Boolean(chData.is_printed || chData.is_print_verified);
+                const isChQrVal = Boolean(chData.is_qr_validated);
+                const qrStatus = chData.qr_validation_status || (isChQrVal ? 'PASS' : null);
 
                 return (
                   <div className="col-lg-3 col-md-6 col-12" key={`ch-${chNo}`}>
@@ -504,6 +509,26 @@ export default function StageProductionDetailView() {
                         <div className="d-flex justify-content-between align-items-center">
                           <span className="text-muted">sig:</span>
                           <span className="text-dark font-mono">{sigVal}</span>
+                        </div>
+                        <div className="d-flex justify-content-between align-items-center pt-1 mt-1 border-top">
+                          <span className="text-muted">print_status:</span>
+                          {isChPrinted ? (
+                            <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-0.5" style={{ fontSize: '10.5px' }}>
+                              Printed
+                            </span>
+                          ) : (
+                            <span className="text-muted">{isPass ? 'Pending' : '-'}</span>
+                          )}
+                        </div>
+                        <div className="d-flex justify-content-between align-items-center">
+                          <span className="text-muted">qr_validate:</span>
+                          {qrStatus ? (
+                            <span className={`badge px-2 py-0.5 ${qrStatus === 'PASS' ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-danger-subtle text-danger border border-danger-subtle'}`} style={{ fontSize: '10.5px' }}>
+                              {qrStatus}
+                            </span>
+                          ) : (
+                            <span className="text-muted">{isPass ? 'Pending' : '-'}</span>
+                          )}
                         </div>
                       </div>
                     </div>

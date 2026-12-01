@@ -91,9 +91,9 @@ export default function Stage04ValidateQrPage() {
   // Input refs for auto-advancing cursor
   const inputRefs = useRef({});
 
-  // Eligible channels
+  // Eligible channels (only non-duplicate PASS / CON channels)
   const validChannels = (cycleData.channels || []).filter(c => {
-    return c && (c.st === 'PASS' || c.st === 'CON' || c.imei);
+    return c && !c.isDuplicate && c.st !== 'DUPLICATE' && (c.st === 'PASS' || c.st === 'CON') && c.imei;
   });
 
   // Focus the first scan input on mount
@@ -370,52 +370,20 @@ export default function Stage04ValidateQrPage() {
         <div className="card-body p-3">
           <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
             <div>
-              <div className="d-flex align-items-center gap-2">
-                <h5 className="fs-5 fw-bold text-dark mb-0">
-                  Validate NIC Card Serial & IMEI Numbers
-                </h5>
-                <span className="badge bg-light text-secondary border font-mono text-2xs">
-                  {cycleData.cycleUuid || 'CYC-001'}
-                </span>
-                <span className="badge bg-info-subtle text-info border border-info-subtle text-3xs">
-                  Optional Validation
-                </span>
-              </div>
-              <small className="text-muted d-block mt-0.5">
-                Scan or verify each channel's QR payload. Validations are automatically saved to database table <code className="text-primary font-mono fw-bold">stage04_nic_print_records</code>.
-              </small>
+              <h5 className="fs-5 fw-bold text-dark mb-0">
+                Validate NIC Card Serial & IMEI Numbers
+              </h5>
             </div>
 
             <div className="d-flex align-items-center gap-2 flex-wrap">
               <button
                 type="button"
-                onClick={handleAutoValidateAll}
-                disabled={isSavingDbBatch || validChannels.length === 0}
-                className="btn btn-sm btn-success fw-bold d-inline-flex align-items-center gap-1.5 shadow-2xs text-white"
-                title="Auto-validate all channels at once and save to DB"
-              >
-                <i className={`ti ${isSavingDbBatch ? 'ti-loader spin' : 'ti-checkbox'}`}></i>
-                <span>{isSavingDbBatch ? 'Saving to DB...' : 'Auto Validate All (8 CH)'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleResetAllScans}
-                className="btn btn-sm btn-outline-secondary font-mono d-inline-flex align-items-center gap-1 shadow-2xs"
-                title="Reset all scanner inputs"
-              >
-                <i className="ti ti-refresh"></i>
-                <span>Reset Scans</span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => navigate('/stages/4')}
                 className="btn btn-outline-primary btn-sm fw-bold d-inline-flex align-items-center px-3 py-1.5 shadow-2xs"
-                title="Return to Stage 4 Jig Execution"
+                title="Back to Stage 4 Jig Execution"
               >
-                <i className="ti ti-check me-1 fs-6"></i>
-                <span>Done & Return to Stage 4</span>
+                <i className="ti ti-arrow-left me-1 fs-6"></i>
+                <span>Back</span>
               </button>
             </div>
           </div>
@@ -443,7 +411,7 @@ export default function Stage04ValidateQrPage() {
           ) : (
             <div>
               {/* 2 Rows × 4 Columns Grid (8 Channels) */}
-              <div id="printable-nic-verification-grid" className="row g-2.5">
+              <div id="printable-nic-verification-grid" className="row g-3 gy-4">
                 {validChannels.map((c, idx) => {
                   const nicSrNo = getCleanNicSrNo(c);
                   const imeiNo = getCleanImei(c);
@@ -487,44 +455,40 @@ export default function Stage04ValidateQrPage() {
                         >
                           <div className="d-flex align-items-center gap-1.5">
                             <span
-                              className={`badge ${isCardVerified ? 'bg-success' : 'bg-primary'
+                              className={`badge ${isCardVerified ? 'bg-success' : isCardMismatch ? 'bg-danger' : 'bg-primary'
                                 } text-white font-mono px-2 py-0.5 rounded fw-bold text-2xs`}
                             >
                               CH {String(c.ch).padStart(2, '0')}
                             </span>
                           </div>
 
-                          {/* Verification State Badge & DB Status */}
-                          <div className="d-flex align-items-center gap-1 flex-wrap">
-                            {isCardVerified ? (
-                              <span className="badge bg-success text-white font-mono text-2xs px-1.5 py-0.5 fw-bold d-flex align-items-center gap-1 shadow-2xs">
-                                <i className="ti ti-check"></i> VERIFIED
+                          {/* Clean User-Friendly Verification & Save Status */}
+                          <div className="d-flex align-items-center gap-1.5">
+                            {dbValidationStatus[c.ch] === 'SAVING' ? (
+                              <span className="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle text-2xs px-2.5 py-1 fw-semibold d-inline-flex align-items-center gap-1">
+                                <i className="ti ti-loader spin"></i> Saving...
+                              </span>
+                            ) : isCardVerified ? (
+                              <span
+                                className="badge rounded-pill bg-success text-white text-2xs px-2.5 py-1 fw-semibold d-inline-flex align-items-center gap-1 shadow-2xs"
+                                title={dbValidationStatus[c.ch] === 'PASS' ? 'Verified and saved to database' : 'Verified'}
+                              >
+                                <i className="ti ti-circle-check"></i>
+                                {dbValidationStatus[c.ch] === 'PASS' ? 'Verified & Saved' : 'Verified'}
                               </span>
                             ) : isCardMismatch ? (
-                              <span className="badge bg-danger text-white font-mono text-2xs px-1.5 py-0.5 fw-bold d-flex align-items-center gap-1 shadow-2xs">
-                                <i className="ti ti-alert-triangle"></i> MISMATCH
+                              <span
+                                className="badge rounded-pill bg-danger text-white text-2xs px-2.5 py-1 fw-semibold d-inline-flex align-items-center gap-1 shadow-2xs"
+                                title="Scanned value does not match expected serial or IMEI"
+                              >
+                                <i className="ti ti-alert-circle"></i>
+                                Mismatch
                               </span>
                             ) : (isNicMatched || isImeiMatched) ? (
-                              <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle font-mono text-3xs px-1.5 py-0.5 fw-bold">
-                                1 / 2 MATCHED
+                              <span className="badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle text-2xs px-2.5 py-1 fw-semibold">
+                                1 / 2 Matched
                               </span>
                             ) : null}
-
-                            {dbValidationStatus[c.ch] === 'PASS' && (
-                              <span className="badge bg-success-subtle text-success border border-success font-mono text-3xs px-1 py-0.5">
-                                <i className="ti ti-database me-0.5"></i> DB: SAVED
-                              </span>
-                            )}
-                            {dbValidationStatus[c.ch] === 'MISMATCH' && (
-                              <span className="badge bg-danger-subtle text-danger border border-danger font-mono text-3xs px-1 py-0.5">
-                                <i className="ti ti-database me-0.5"></i> DB: ERROR
-                              </span>
-                            )}
-                            {dbValidationStatus[c.ch] === 'SAVING' && (
-                              <span className="badge bg-primary-subtle text-primary font-mono text-3xs px-1 py-0.5">
-                                <i className="ti ti-loader spin me-0.5"></i> DB: SAVING
-                              </span>
-                            )}
                           </div>
                         </div>
 

@@ -129,14 +129,14 @@ const AnalysisService = {
       let jigResults = [];
       if (stageId === 'ALL' || parseInt(stageId, 10) === 4) {
         try {
-          let jigSql = `SELECT record_id as id, cycle_id, nic_serial_no as meter_no, 4 as stage_id, test_status as status, operator_id, created_at 
+          let jigSql = `SELECT record_id as id, cycle_id, nic_serial_no as meter_no, 4 as stage_id, test_status as status, COALESCE(is_printed, FALSE) as is_printed, COALESCE(is_print_verified, FALSE) as is_print_verified, COALESCE(is_qr_validated, FALSE) as is_qr_validated, qr_validation_status, operator_id, created_at 
                         FROM stage04_nic_print_records WHERE 1=1`;
           let jigParams = [];
           if (operatorId && operatorId !== 'ALL') {
             jigSql += ` AND LOWER(operator_id) = LOWER(?)`;
             jigParams.push(operatorId);
           }
-          jigSql += ` ORDER BY id DESC LIMIT 500`;
+          jigSql += ` ORDER BY id DESC LIMIT 1000`;
           jigResults = (await query.all(jigSql, jigParams)) || [];
         } catch (e) {
           jigResults = [];
@@ -162,6 +162,11 @@ const AnalysisService = {
         ...jigResults.map(r => ({
           id: `jig-${r.id}`,
           raw_id: r.id,
+          cycle_id: r.cycle_id || r.id,
+          is_jig_channel: true,
+          is_printed: Boolean(r.is_printed || r.is_print_verified),
+          is_qr_validated: Boolean(r.is_qr_validated),
+          qr_validation_status: r.qr_validation_status || null,
           meter_no: r.meter_no || `NIC-${r.id}`,
           stage_id: 4,
           stage_name: stageMap[4] || 'Stage 04: NIC Card Inside Print',
@@ -204,6 +209,16 @@ const AnalysisService = {
       const distinctMeters = new Set(timeframeRecords.map(r => r.meter_no)).size;
       const avgCycleTimeSec = totalExecutions > 0 ? 42 : 0;
 
+      const tfJigRecords = timeframeRecords.filter(r => r.is_jig_channel);
+      const stage4Summary = {
+        totalCycles: new Set(tfJigRecords.map(r => r.cycle_id || r.raw_id)).size,
+        totalChannels: tfJigRecords.length,
+        passedChannels: tfJigRecords.filter(r => r.status === 'PASS' || r.status === 'PASSED').length,
+        failedChannels: tfJigRecords.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length,
+        printedCount: tfJigRecords.filter(r => r.is_printed).length,
+        qrValidatedCount: tfJigRecords.filter(r => r.is_qr_validated).length
+      };
+
       const summary = {
         totalExecutions,
         passedCount,
@@ -211,7 +226,28 @@ const AnalysisService = {
         holdCount,
         yieldPercentage,
         avgCycleTimeSec,
-        distinctMeters
+        distinctMeters,
+        stage4: stage4Summary
+      };
+
+      const buildSlotMetrics = (label, slotRecords) => {
+        const tot = slotRecords.length;
+        const pass = slotRecords.filter(r => r.status === 'PASS' || r.status === 'PASSED').length;
+        const fail = slotRecords.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length;
+        const jigSlot = slotRecords.filter(r => r.is_jig_channel);
+        return {
+          label,
+          total: tot,
+          passed: pass,
+          failed: fail,
+          yieldPct: tot > 0 ? parseFloat(((pass / tot) * 100).toFixed(1)) : 100,
+          cycles: new Set(jigSlot.map(r => r.cycle_id || r.raw_id)).size,
+          channels: jigSlot.length,
+          channelPassed: jigSlot.filter(r => r.status === 'PASS' || r.status === 'PASSED').length,
+          channelFailed: jigSlot.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length,
+          printed: jigSlot.filter(r => r.is_printed).length,
+          qrValidated: jigSlot.filter(r => r.is_qr_validated).length
+        };
       };
 
       let trendData = [];
@@ -229,16 +265,7 @@ const AnalysisService = {
         ];
         trendData = shiftHours.map(slot => {
           const slotRecords = timeframeRecords.filter(r => new Date(r.created_at).getHours() === slot.hour);
-          const tot = slotRecords.length;
-          const pass = slotRecords.filter(r => r.status === 'PASS' || r.status === 'PASSED').length;
-          const fail = slotRecords.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length;
-          return {
-            label: slot.label,
-            total: tot,
-            passed: pass,
-            failed: fail,
-            yieldPct: tot > 0 ? parseFloat(((pass / tot) * 100).toFixed(1)) : 100
-          };
+          return buildSlotMetrics(slot.label, slotRecords);
         });
       } else if (tf === 'day') {
         const dayHours = [
@@ -255,16 +282,7 @@ const AnalysisService = {
         ];
         trendData = dayHours.map(slot => {
           const slotRecords = timeframeRecords.filter(r => new Date(r.created_at).getHours() === slot.hour);
-          const tot = slotRecords.length;
-          const pass = slotRecords.filter(r => r.status === 'PASS' || r.status === 'PASSED').length;
-          const fail = slotRecords.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length;
-          return {
-            label: slot.label,
-            total: tot,
-            passed: pass,
-            failed: fail,
-            yieldPct: tot > 0 ? parseFloat(((pass / tot) * 100).toFixed(1)) : 100
-          };
+          return buildSlotMetrics(slot.label, slotRecords);
         });
       } else if (tf === 'week') {
         const weekDays = [
@@ -278,16 +296,7 @@ const AnalysisService = {
         ];
         trendData = weekDays.map(slot => {
           const slotRecords = timeframeRecords.filter(r => new Date(r.created_at).getDay() === slot.day);
-          const tot = slotRecords.length;
-          const pass = slotRecords.filter(r => r.status === 'PASS' || r.status === 'PASSED').length;
-          const fail = slotRecords.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length;
-          return {
-            label: slot.label,
-            total: tot,
-            passed: pass,
-            failed: fail,
-            yieldPct: tot > 0 ? parseFloat(((pass / tot) * 100).toFixed(1)) : 100
-          };
+          return buildSlotMetrics(slot.label, slotRecords);
         });
       } else if (tf === 'month') {
         const monthWeeks = [
@@ -301,31 +310,13 @@ const AnalysisService = {
             const dayOfMonth = new Date(r.created_at).getDate();
             return dayOfMonth >= slot.minDay && dayOfMonth <= slot.maxDay;
           });
-          const tot = slotRecords.length;
-          const pass = slotRecords.filter(r => r.status === 'PASS' || r.status === 'PASSED').length;
-          const fail = slotRecords.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length;
-          return {
-            label: slot.label,
-            total: tot,
-            passed: pass,
-            failed: fail,
-            yieldPct: tot > 0 ? parseFloat(((pass / tot) * 100).toFixed(1)) : 100
-          };
+          return buildSlotMetrics(slot.label, slotRecords);
         });
       } else if (tf === 'year') {
         const yearMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         trendData = yearMonths.map((mLabel, mIdx) => {
           const slotRecords = timeframeRecords.filter(r => new Date(r.created_at).getMonth() === mIdx);
-          const tot = slotRecords.length;
-          const pass = slotRecords.filter(r => r.status === 'PASS' || r.status === 'PASSED').length;
-          const fail = slotRecords.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length;
-          return {
-            label: mLabel,
-            total: tot,
-            passed: pass,
-            failed: fail,
-            yieldPct: tot > 0 ? parseFloat(((pass / tot) * 100).toFixed(1)) : 100
-          };
+          return buildSlotMetrics(mLabel, slotRecords);
         });
       }
 

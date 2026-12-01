@@ -415,19 +415,34 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     link.click();
   };
 
+  const STAGE04_LAST_TEST_STORAGE_KEY = 'zenmeter_stage04_last_test_state';
+  const loadSavedStage04TestState = () => {
+    try {
+      const raw = sessionStorage.getItem(STAGE04_LAST_TEST_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.jigData && Array.isArray(parsed.jigData.ch)) {
+          return parsed;
+        }
+      }
+    } catch (_) { }
+    return null;
+  };
+  const initialSavedTestState = loadSavedStage04TestState();
+
   // Protocol & Connection Workflow State Management
-  const [testState, setTestState] = useState('IDLE');
+  const [testState, setTestState] = useState(initialSavedTestState?.testState || 'IDLE');
 
   // 8-Channel Live Telemetry & Log State
-  const [jigLogs, setJigLogs] = useState([]);
-  const [jigData, setJigData] = useState(null);
+  const [jigLogs, setJigLogs] = useState(initialSavedTestState?.jigLogs || []);
+  const [jigData, setJigData] = useState(initialSavedTestState?.jigData || null);
 
   // DB Save, Test Cycle ID & Unique NIC UUID State
-  const [isSavedToDb, setIsSavedToDb] = useState(false);
-  const [cycleId, setCycleId] = useState(null);
-  const [cycleUuid, setCycleUuid] = useState(null);
-  const [saveTimestamp, setSaveTimestamp] = useState(null);
-  const [savedCount, setSavedCount] = useState(0);
+  const [isSavedToDb, setIsSavedToDb] = useState(Boolean(initialSavedTestState?.isSavedToDb));
+  const [cycleId, setCycleId] = useState(initialSavedTestState?.cycleId || null);
+  const [cycleUuid, setCycleUuid] = useState(initialSavedTestState?.cycleUuid || null);
+  const [saveTimestamp, setSaveTimestamp] = useState(initialSavedTestState?.saveTimestamp || null);
+  const [savedCount, setSavedCount] = useState(initialSavedTestState?.savedCount || 0);
 
   // Printable QR Modal & Log Console Toggle (Hidden by default)
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
@@ -495,9 +510,43 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
   };
 
   // Duplicate IMEI & Print State
-  const [dbDuplicates, setDbDuplicates] = useState([]);
-  const [printedChannels, setPrintedChannels] = useState({});
+  const [dbDuplicates, setDbDuplicates] = useState(initialSavedTestState?.dbDuplicates || []);
+  const [printedChannels, setPrintedChannels] = useState(initialSavedTestState?.printedChannels || {});
   const [isSimulatingDemo, setIsSimulatingDemo] = useState(false);
+  const [resetBannerMessage, setResetBannerMessage] = useState(null);
+  const resetBannerTimerRef = useRef(null);
+
+  const showTopResetBanner = (msg) => {
+    setResetBannerMessage(msg);
+    if (resetBannerTimerRef.current) {
+      clearTimeout(resetBannerTimerRef.current);
+    }
+    resetBannerTimerRef.current = setTimeout(() => {
+      setResetBannerMessage(null);
+      resetBannerTimerRef.current = null;
+    }, 5000);
+  };
+
+  // Persist last Stage 04 test data so navigating Back from Validate QR preserves it
+  useEffect(() => {
+    if (Number(stageId) !== 4) return;
+    try {
+      if (jigData && Array.isArray(jigData.ch)) {
+        sessionStorage.setItem(STAGE04_LAST_TEST_STORAGE_KEY, JSON.stringify({
+          testState,
+          jigLogs,
+          jigData,
+          isSavedToDb,
+          cycleId,
+          cycleUuid,
+          saveTimestamp,
+          savedCount,
+          dbDuplicates,
+          printedChannels
+        }));
+      }
+    } catch (_) { }
+  }, [stageId, testState, jigLogs, jigData, isSavedToDb, cycleId, cycleUuid, saveTimestamp, savedCount, dbDuplicates, printedChannels]);
 
   // USB Serial Hardware Connection State
   const currentOperatorId = user?.employee_id || user?.id || 'OPERATOR-04';
@@ -820,13 +869,36 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
   const [isLaserReceivingMode, setIsLaserReceivingMode] = useState(false);
   const laserUnsubRef = useRef(null);
 
-  const handleStartLaserPrintSession = async () => {
+  const handleStartLaserPrintSession = async (overrideChannels = null, isAutoTrigger = false) => {
+    const sourceChannels = Array.isArray(overrideChannels) ? overrideChannels : activeChannels;
     if (!laserConnected) {
-      showWarningAlert('Laser Port Disconnected', 'Please connect the Laser Port first to enable Laser Receiving Mode.');
+      if (isAutoTrigger) {
+        appendLog(`[${new Date().toLocaleTimeString()}] [LASER AUTO-PRINT] Laser Port not connected - connect Laser Port and click Print to print.`);
+      } else {
+        showWarningAlert('Laser Port Disconnected', 'Please connect the Laser Port first to enable Laser Receiving Mode.');
+      }
       return;
     }
-    if (!jigData || !jigData.ch || jigData.ch.length === 0) {
-      showWarningAlert('No Test Data', 'Run a Jig test first before enabling Laser Print mode.');
+    if (!sourceChannels || sourceChannels.length === 0) {
+      if (!isAutoTrigger) {
+        showWarningAlert('No Test Data', 'Run a Jig test first before enabling Laser Print mode.');
+      }
+      return;
+    }
+
+    // Filter only valid, non-duplicate channels for printing
+    const printableChannels = sourceChannels.filter(c => {
+      const hasImei = c.imei && String(c.imei).trim().length > 0 && c.imei !== '-';
+      const hasNic = (c.nic_sr_no || c.nic_uuid) && String(c.nic_sr_no || c.nic_uuid).trim().length > 0 && (c.nic_sr_no || c.nic_uuid) !== '-';
+      return hasImei && hasNic && !c.isDuplicate && c.st !== 'DUPLICATE' && (c.st === 'PASS' || c.st === 'CON');
+    });
+
+    if (printableChannels.length === 0) {
+      if (isAutoTrigger) {
+        appendLog(`[${new Date().toLocaleTimeString()}] [LASER AUTO-PRINT] No new non-duplicate channels to print.`);
+      } else {
+        showWarningAlert('No Printable Channels', 'All channels are either duplicate or failed. Only new non-duplicate PASS channels can be printed.');
+      }
       return;
     }
 
@@ -835,11 +907,11 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     setIsLaserReceivingMode(true);
 
     const armedTime = new Date().toLocaleTimeString();
-    appendLog(`[${armedTime}] [LASER ARMED] Laser Port (${selectedLaserPort || 'COM'}) Receiving Mode ON.`);
-    appendLog(`[${armedTime}] [LASER LISTENING] Waiting for Laser queries: ch1_imei, ch1_nic_sr_no ... ch8_imei, ch8_nic_sr_no`);
+    appendLog(`[${armedTime}] [LASER ARMED] Laser Port (${selectedLaserPort || 'COM'}) Receiving Mode ON${isAutoTrigger ? ' (Auto-Started)' : ''}.`);
+    appendLog(`[${armedTime}] [LASER LISTENING] Waiting for Laser queries for ${printableChannels.length} channel(s): ch1_imei, ch1_nic_sr_no ...`);
 
     // Clean channels data for the laser session
-    const channelsPayload = activeChannels.map(c => {
+    const channelsPayload = printableChannels.map(c => {
       const imeiStr = c.imei ? String(c.imei).trim() : '';
       const rawNic = String(c.nic_sr_no || c.nic_uuid || '').replace(/^NIC-ZM-/i, '').trim();
       return {
@@ -910,7 +982,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     const validChannelsToMark = activeChannels.filter(c => {
       const hasImei = c.imei && String(c.imei).trim().length > 0 && c.imei !== '-';
       const hasNic = (c.nic_sr_no || c.nic_uuid) && String(c.nic_sr_no || c.nic_uuid).trim().length > 0 && (c.nic_sr_no || c.nic_uuid) !== '-';
-      return hasImei && hasNic && !c.isDuplicate;
+      const cls = getChannelClassification(c);
+      return hasImei && hasNic && !cls.isDuplicate && !c.isDuplicate && c.st !== 'DUPLICATE';
     });
 
     if (validChannelsToMark.length > 0) {
@@ -920,6 +993,13 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
         newPrintedMap[ch] = true;
       });
       setPrintedChannels(newPrintedMap);
+      setJigData(prev => {
+        if (!prev || !prev.ch) return prev;
+        return {
+          ...prev,
+          ch: prev.ch.map(c => chNums.includes(Number(c.ch)) ? { ...c, is_printed: true } : c)
+        };
+      });
 
       try {
         await jigService.markPrinted({
@@ -1287,15 +1367,16 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     };
   }, [isDemoMode]);
 
-  // Check duplicate IMEIs in DB
+  // Check duplicate IMEIs & NIC Serial Numbers in DB (only for unsaved channels)
   const checkDbDuplicates = async (channelsList) => {
-    const imeis = (channelsList || []).map(c => c.imei).filter(Boolean);
-    if (imeis.length === 0) {
-      setDbDuplicates([]);
+    const unsaved = (channelsList || []).filter(c => !c.isSavedToDb);
+    const imeis = unsaved.map(c => c.imei).filter(Boolean);
+    const nic_sr_nos = unsaved.map(c => String(c.nic_sr_no || c.nic_uuid || '').replace(/^NIC-ZM-/i, '').trim()).filter(Boolean);
+    if (imeis.length === 0 && nic_sr_nos.length === 0) {
       return;
     }
     try {
-      const res = await jigService.checkDuplicateImeis({ imeis });
+      const res = await jigService.checkDuplicateImeis({ imeis, nic_sr_nos });
       if (res.success && Array.isArray(res.duplicates)) {
         setDbDuplicates(res.duplicates);
       }
@@ -1358,7 +1439,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
               setPrintedChannels(prev => ({ ...prev, [data.ch]: true }));
             }
           } else if (event === 'jig.test.started') {
-            setTestState('STARTING');
+            try { sessionStorage.removeItem(STAGE04_LAST_TEST_STORAGE_KEY); } catch (_) { }
+    setTestState('STARTING');
           } else if (event === 'jig.ack.received') {
             setTestState('ACK_RECEIVED');
           } else if (event === 'jig.data.received') {
@@ -1396,12 +1478,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     };
   }, [stageId]);
 
-  // Whenever jigData changes, trigger duplicate checking
-  useEffect(() => {
-    if (jigData && jigData.ch) {
-      checkDbDuplicates(jigData.ch);
-    }
-  }, [jigData]);
+  // Duplicate check runs atomically in autoSaveJigDataToDb before saving;
+  // do not re-check after setJigData updates with newly saved records.
 
   // Default 8-Channel initial state
   const defaultChannels = Array.from({ length: 8 }, (_, i) => ({
@@ -1422,7 +1500,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     const imeiStr = c.imei ? String(c.imei).trim() : null;
     const nicStr = c.nic_sr_no ? String(c.nic_sr_no).replace(/^NIC-ZM-/i, '').trim() : (c.nic_uuid ? String(c.nic_uuid).replace(/^NIC-ZM-/i, '').trim() : null);
 
-    const isDbDup = Boolean((imeiStr && dbDuplicates.includes(imeiStr)) || (nicStr && dbDuplicates.includes(nicStr)));
+    const isAlreadySavedNew = Boolean(c.isSavedToDb && !c.isDuplicate && c.st !== 'DUPLICATE');
+    const isDbDup = !isAlreadySavedNew && Boolean((imeiStr && dbDuplicates.includes(imeiStr)) || (nicStr && dbDuplicates.includes(nicStr)));
 
     const sameImeiCount = imeiStr ? activeChannels.filter(ch => ch.imei && String(ch.imei).trim() === imeiStr).length : 0;
     const sameNicCount = nicStr ? activeChannels.filter(ch => (ch.nic_sr_no || ch.nic_uuid) && String(ch.nic_sr_no || ch.nic_uuid).replace(/^NIC-ZM-/i, '').trim() === nicStr).length : 0;
@@ -1519,6 +1598,11 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
         } else {
           appendLog(`[${new Date().toLocaleTimeString()}] [DB SUCCESS] ${savedCardsCount} new NIC card(s) saved to stage04_nic_print_records. Cycle #${returnedCycleId} (${returnedCycleUuid}).`);
         }
+
+        // Auto-start Laser Print mode right after new non-duplicate data is saved to DB
+        if (savedCardsCount > 0) {
+          await handleStartLaserPrintSession(updatedChannels, true);
+        }
       } else {
         setTestState('DATA_RECEIVED');
         appendLog(`[${new Date().toLocaleTimeString()}] [DB NOTICE] ${res?.message || 'Save finished with notices.'}`);
@@ -1533,8 +1617,10 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
   // Start Hardware Test Protocol
   const handleJigStart = async (forceDemo = false) => {
     if (isDemoMode || forceDemo) {
+      try { sessionStorage.removeItem(STAGE04_LAST_TEST_STORAGE_KEY); } catch (_) { }
       setIsSimulatingDemo(true);
-      setTestState('STARTING');
+      try { sessionStorage.removeItem(STAGE04_LAST_TEST_STORAGE_KEY); } catch (_) { }
+    setTestState('STARTING');
       setIsSavedToDb(false);
       setCycleId(null);
       setCycleUuid(null);
@@ -1588,6 +1674,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
       return;
     }
 
+    try { sessionStorage.removeItem(STAGE04_LAST_TEST_STORAGE_KEY); } catch (_) { }
     setTestState('STARTING');
     setIsSavedToDb(false);
     setCycleId(null);
@@ -1610,8 +1697,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
         if (res.data) {
           setJigData(res.data);
           setTestState('DATA_RECEIVED');
-          checkDbDuplicates(res.data.ch);
-          // Automatically save ONLY correct, new, non-duplicate data to DB
+          // Automatically check duplicates against DB, save ONLY new non-duplicate data to DB, and auto-start print
           await autoSaveJigDataToDb(res.data);
         }
       } else {
@@ -1687,6 +1773,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
 
   // Reset Test Console
   const handleResetJigConsole = () => {
+    try { sessionStorage.removeItem(STAGE04_LAST_TEST_STORAGE_KEY); } catch (_) { }
     setIsSimulatingDemo(false);
     if (isDemoMode) {
       setJigData(null);
@@ -1699,7 +1786,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
       setDbDuplicates([]);
       setPrintedChannels({});
       setTestState('IDLE');
-      showWarningAlert('Demo Console Reset', 'Stage 4 Demo test console reset to initial idle state.');
+      showTopResetBanner('Stage 4 Demo test console reset to initial idle state.');
       return;
     }
     setJigData(null);
@@ -1712,7 +1799,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     setDbDuplicates([]);
     setPrintedChannels({});
     setTestState(usbConnected ? 'USB_CONNECTED' : 'IDLE');
-    showWarningAlert('Console Reset', '8-Channel Jig Console state reset to initial.');
+    showTopResetBanner('8-Channel Jig Console state reset to initial.');
   };
 
   const handlePrintQrCodes = () => {
@@ -2509,6 +2596,33 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
           </div>
         )}
       </div>
+
+      {/* 5-second Reset Alert Banner right above Reset button */}
+      {resetBannerMessage && (
+        <div
+          className="alert alert-warning d-flex align-items-center justify-content-between py-2 px-3 mb-2 shadow-xs border-warning-subtle"
+          role="alert"
+          style={{ borderRadius: '8px', fontSize: '12.5px' }}
+        >
+          <div className="d-flex align-items-center gap-2 fw-semibold">
+            <i className="ti ti-refresh text-warning-emphasis fs-5"></i>
+            <span>{resetBannerMessage}</span>
+          </div>
+          <button
+            type="button"
+            className="btn-close"
+            style={{ fontSize: '10px' }}
+            aria-label="Close"
+            onClick={() => {
+              setResetBannerMessage(null);
+              if (resetBannerTimerRef.current) {
+                clearTimeout(resetBannerTimerRef.current);
+                resetBannerTimerRef.current = null;
+              }
+            }}
+          ></button>
+        </div>
+      )}
 
       {/* Bottom Action Footer Bar */}
       <div className="card shadow-sm border-0 mb-3">

@@ -192,3 +192,133 @@ export const OperatorStageDistributionChart = ({ stageBreakdown = [] }) => {
     </div>
   );
 };
+
+export const Stage4AreaOverviewChart = ({ trendData = [], timeframe = 'day' }) => {
+  const [showingBoth, setShowingBoth] = useState(true);
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+    return () => setIsMounted(false);
+  }, []);
+
+  const hasData = Array.isArray(trendData) && trendData.length > 0;
+  const categories = hasData
+    ? trendData.map(t => t.label || t.time || '')
+    : ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00'];
+  const cycleSeries = hasData ? trendData.map(t => Number(t.cycles) || 0) : Array(8).fill(0);
+  const channelSeries = hasData ? trendData.map(t => Number(t.channels ?? t.total) || 0) : Array(8).fill(0);
+  const passedSeries = hasData ? trendData.map(t => Number(t.channelPassed ?? t.passed) || 0) : Array(8).fill(0);
+  const failedSeries = hasData ? trendData.map(t => Number(t.channelFailed ?? t.failed) || 0) : Array(8).fill(0);
+  const printedSeries = hasData ? trendData.map(t => Number(t.printed) || 0) : Array(8).fill(0);
+  const qrValidatedSeries = hasData ? trendData.map(t => Number(t.qrValidated) || 0) : Array(8).fill(0);
+
+  const options = {
+    chart: {
+      type: 'area',
+      height: 390,
+      zoom: { enabled: false },
+      toolbar: { show: false }
+    },
+    colors: ['#6366f1', '#E66239', '#198754', '#dc3545', '#0ea5e9', '#8b5cf6'],
+    stroke: { width: [2.5, 2.5, 2.5, 2, 2.5, 2.5], curve: 'smooth' },
+    markers: { size: 4, hover: { sizeOffset: 2 } },
+    dataLabels: {
+      enabled: true,
+      style: { fontSize: '10.5px', fontFamily: 'Inter, sans-serif', fontWeight: 600 },
+      background: {
+        enabled: true,
+        borderRadius: 4,
+        padding: 3,
+        borderWidth: 0,
+        opacity: 0.95
+      }
+    },
+    fill: {
+      type: 'gradient',
+      gradient: {
+        shadeIntensity: 1,
+        inverseColors: false,
+        opacityFrom: 0.25,
+        opacityTo: 0.03,
+        stops: [20, 65, 100]
+      }
+    },
+    xaxis: {
+      categories,
+      tickPlacement: 'on',
+      axisBorder: { show: false },
+      axisTicks: { show: false },
+      labels: {
+        style: { fontSize: '11px', fontFamily: 'Inter, sans-serif' }
+      }
+    },
+    yaxis: {
+      title: { text: 'Count', style: { color: '#495057', fontSize: '12px' } },
+      labels: { formatter: (val) => Math.round(val) }
+    },
+    grid: { borderColor: '#f1f1f1' },
+    tooltip: {
+      shared: true,
+      y: {
+        formatter: (val) => `${val}`
+      }
+    },
+    legend: {
+      position: 'top',
+      horizontalAlign: 'right',
+      fontFamily: 'Inter, sans-serif',
+      fontSize: '12px'
+    }
+  };
+
+  const series = showingBoth
+    ? [
+        { name: 'Total Cycles', data: cycleSeries },
+        { name: 'Total Channels', data: channelSeries },
+        { name: 'Pass Count', data: passedSeries },
+        { name: 'Failed Count', data: failedSeries },
+        { name: 'Printed Count', data: printedSeries },
+        { name: 'QR Validated', data: qrValidatedSeries }
+      ]
+    : [
+        { name: 'Total Channels', data: channelSeries },
+        { name: 'Pass Count', data: passedSeries }
+      ];
+
+  const getTitle = () => {
+    switch (timeframe) {
+      case 'week': return 'Weekly Production Overview';
+      case 'month': return 'Monthly Production Overview';
+      case 'year': return 'Yearly Production Overview';
+      default: return 'Daily Production Overview';
+    }
+  };
+
+  return (
+    <div className="card shadow-sm border-0">
+      <div className="card-body p-4">
+        <div className="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center mb-3 gap-2">
+          <div>
+            <h5 className="mb-0 fw-bold text-dark">{getTitle()}</h5>
+          </div>
+          <div className="d-flex gap-2">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm fw-medium"
+              onClick={() => setShowingBoth(prev => !prev)}
+            >
+              {showingBoth ? 'Show Total Only' : 'Show Comparison'}
+            </button>
+          </div>
+        </div>
+
+        {isMounted ? (
+          <Chart options={options} series={series} type="area" height={390} />
+        ) : (
+          <div className="text-center py-5 text-muted">Loading chart engine...</div>
+        )}
+      </div>
+    </div>
+  );
+};

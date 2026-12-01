@@ -267,10 +267,10 @@ const Stage04Model = {
     }
   },
 
-  async checkDuplicateImeis(imeis = []) {
-    if (!Array.isArray(imeis) || imeis.length === 0) return [];
-    const cleanImeis = imeis.map(i => String(i).trim()).filter(Boolean);
-    if (cleanImeis.length === 0) return [];
+  async checkDuplicateImeis(imeis = [], nicSerials = []) {
+    const cleanImeis = Array.isArray(imeis) ? imeis.map(i => String(i).trim()).filter(Boolean) : [];
+    const cleanNics = Array.isArray(nicSerials) ? nicSerials.map(n => String(n).replace(/^NIC-ZM-/i, '').trim()).filter(Boolean) : [];
+    if (cleanImeis.length === 0 && cleanNics.length === 0) return [];
 
     let client = null;
     if (db.pool) {
@@ -279,12 +279,24 @@ const Stage04Model = {
 
     try {
       if (client) {
-        const res = await client.query(
-          `SELECT DISTINCT imei_no AS imei FROM stage04_nic_print_records WHERE imei_no = ANY($1::text[])`,
-          [cleanImeis]
-        );
-        return res.rows.map(r => r.imei);
+        const dupSet = new Set();
+        if (cleanImeis.length > 0) {
+          const res = await client.query(
+            `SELECT DISTINCT imei_no AS val FROM stage04_nic_print_records WHERE imei_no = ANY($1::text[])`,
+            [cleanImeis]
+          );
+          res.rows.forEach(r => { if (r.val) dupSet.add(r.val); });
+        }
+        if (cleanNics.length > 0) {
+          const resNic = await client.query(
+            `SELECT DISTINCT nic_serial_no AS val FROM stage04_nic_print_records WHERE nic_serial_no = ANY($1::text[])`,
+            [cleanNics]
+          );
+          resNic.rows.forEach(r => { if (r.val) dupSet.add(r.val); });
+        }
+        return Array.from(dupSet);
       } else {
+        if (cleanImeis.length === 0) return [];
         const placeholders = cleanImeis.map((_, idx) => `$${idx + 1}`).join(',');
         const res = await query.all(
           `SELECT DISTINCT imei_no AS imei FROM stage04_nic_print_records WHERE imei_no IN (${placeholders})`,
@@ -393,6 +405,14 @@ const Stage04Model = {
                 fwv,
                 sig,
                 test_status as status,
+                laser_machine_id,
+                COALESCE(is_printed, FALSE) as is_printed,
+                COALESCE(is_print_verified, FALSE) as is_print_verified,
+                printed_at,
+                COALESCE(is_qr_validated, FALSE) as is_qr_validated,
+                qr_validation_status,
+                qr_validated_at,
+                failure_reason,
                 4 as stage_id,
                 operator_id,
                 created_at
@@ -408,6 +428,10 @@ const Stage04Model = {
               passed_count: cards.filter(cd => cd.status === 'PASS').length || cyc.passed_channels,
               connected_count: cards.length || cyc.connected_count,
               failed_count: cards.filter(cd => cd.status === 'FAIL').length || cyc.failed_channels,
+              printed_count: cards.filter(cd => cd.is_printed || cd.is_print_verified).length,
+              qr_validated_count: cards.filter(cd => cd.is_qr_validated).length,
+              qr_passed_count: cards.filter(cd => cd.qr_validation_status === 'PASS').length,
+              channels: cards,
               nic_cards: cards
             });
           }
@@ -531,10 +555,10 @@ const Stage04Model = {
                barcode_read_back = $2,
                qr_validated_at = CURRENT_TIMESTAMP
            WHERE (
-             (cycle_id IS NOT NULL AND cycle_id = $3 AND channel_no = $4)
-             OR (cycle_uuid IS NOT NULL AND cycle_uuid = $5 AND channel_no = $4)
-             OR (nic_serial_no IS NOT NULL AND nic_serial_no = $6)
-             OR (imei_no IS NOT NULL AND imei_no = $7)
+             (cycle_id IS NOT NULL AND $3 > 0 AND cycle_id = $3 AND channel_no = $4)
+             OR (cycle_uuid IS NOT NULL AND $5 <> '' AND cycle_uuid = $5 AND channel_no = $4)
+             OR (nic_serial_no IS NOT NULL AND $6 <> '' AND nic_serial_no = $6)
+             OR (imei_no IS NOT NULL AND $7 <> '' AND imei_no = $7)
            )
            RETURNING record_id, channel_no, nic_serial_no, imei_no, qr_validation_status, is_qr_validated`,
           [
