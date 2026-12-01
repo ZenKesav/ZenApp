@@ -121,7 +121,7 @@ async function up() {
         firmware_version VARCHAR(50),
         flash_checksum VARCHAR(100),
         boot_current_ma NUMERIC(8,2),
-        test_status VARCHAR(10) NOT NULL CHECK (test_status IN ('PASS', 'FAIL')),
+        test_status VARCHAR(20) NOT NULL CHECK (test_status IN ('PASS', 'FAIL', 'DUPLICATE')),
         failure_reason TEXT,
         operator_id VARCHAR(50),
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
@@ -140,7 +140,7 @@ async function up() {
         rf_signal_rssi NUMERIC(6,2),
         sim_status VARCHAR(20),
         at_response JSONB,
-        test_status VARCHAR(10) NOT NULL CHECK (test_status IN ('PASS', 'FAIL')),
+        test_status VARCHAR(20) NOT NULL CHECK (test_status IN ('PASS', 'FAIL', 'DUPLICATE')),
         failure_reason TEXT,
         operator_id VARCHAR(50),
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
@@ -156,7 +156,7 @@ async function up() {
         laser_machine_id VARCHAR(50) NOT NULL,
         barcode_read_back VARCHAR(100),
         is_print_verified BOOLEAN DEFAULT TRUE,
-        test_status VARCHAR(10) NOT NULL CHECK (test_status IN ('PASS', 'FAIL')),
+        test_status VARCHAR(20) NOT NULL CHECK (test_status IN ('PASS', 'FAIL', 'DUPLICATE')),
         failure_reason TEXT,
         operator_id VARCHAR(50),
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
@@ -176,7 +176,7 @@ async function up() {
         allowed_tolerance_pct NUMERIC(6,4) NOT NULL,
         pulse_count_actual INT,
         pulse_count_ref INT,
-        test_status VARCHAR(10) NOT NULL CHECK (test_status IN ('PASS', 'FAIL')),
+        test_status VARCHAR(20) NOT NULL CHECK (test_status IN ('PASS', 'FAIL', 'DUPLICATE')),
         failure_reason TEXT,
         operator_id VARCHAR(50),
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
@@ -193,7 +193,7 @@ async function up() {
         relay_disconnect_test VARCHAR(10),
         relay_reconnect_test VARCHAR(10),
         ip_ping_ms INT,
-        test_status VARCHAR(10) NOT NULL CHECK (test_status IN ('PASS', 'FAIL')),
+        test_status VARCHAR(20) NOT NULL CHECK (test_status IN ('PASS', 'FAIL', 'DUPLICATE')),
         failure_reason TEXT,
         operator_id VARCHAR(50),
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
@@ -227,7 +227,7 @@ async function up() {
         loose_seal_2 VARCHAR(100),
         loose_seal_3 VARCHAR(100),
         scanned_nic VARCHAR(100),
-        test_status VARCHAR(10) NOT NULL CHECK (test_status IN ('PASS', 'FAIL')),
+        test_status VARCHAR(20) NOT NULL CHECK (test_status IN ('PASS', 'FAIL', 'DUPLICATE')),
         failure_reason TEXT,
         operator_id VARCHAR(50),
         seals_data JSONB,
@@ -242,7 +242,7 @@ async function up() {
         laser_machine_id VARCHAR(50) NOT NULL,
         qr_verified VARCHAR(100),
         print_quality_score NUMERIC(4,2),
-        test_status VARCHAR(10) NOT NULL CHECK (test_status IN ('PASS', 'FAIL')),
+        test_status VARCHAR(20) NOT NULL CHECK (test_status IN ('PASS', 'FAIL', 'DUPLICATE')),
         failure_reason TEXT,
         operator_id VARCHAR(50),
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
@@ -258,7 +258,7 @@ async function up() {
         weight_min_tolerance NUMERIC(6,3) NOT NULL,
         weight_max_tolerance NUMERIC(6,3) NOT NULL,
         zebra_printer_ip VARCHAR(45),
-        test_status VARCHAR(10) NOT NULL CHECK (test_status IN ('PASS', 'FAIL')),
+        test_status VARCHAR(20) NOT NULL CHECK (test_status IN ('PASS', 'FAIL', 'DUPLICATE')),
         failure_reason TEXT,
         operator_id VARCHAR(50),
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP

@@ -392,7 +392,7 @@ export default function Stage11Page() {
                   <span className="d-inline-flex align-items-center gap-1.5">
                     <i className="ti ti-id-badge text-primary fs-5"></i>
                     <strong className="text-dark me-1">ACTIVE WORK ID:</strong>
-                    <span className="text-primary fw-bold">{activeWorkForm.form_id || 'WORK-STG11-001'}</span>
+                    <span className="text-dark fw-bold">{activeWorkForm.form_id || 'WORK-STG11-001'}</span>
                   </span>
                   <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
                   <span>

@@ -501,7 +501,7 @@ export default function Stage04ValidateQrPage() {
                               <span className="text-secondary fw-semibold text-2xs">
                                 NIC SR No:
                               </span>
-                              <span className="fw-bold text-primary font-mono text-2xs text-truncate" title={nicSrNo}>
+                              <span className="fw-bold text-dark font-mono text-2xs text-truncate" title={nicSrNo}>
                                 {nicSrNo || '-'}
                               </span>
                             </div>

@@ -565,8 +565,6 @@ class UnifiedHardwarePortManager {
     config = {},
     operatorId = 'OPERATOR'
   }) {
-    if (!this.isSupported()) return null;
-
     const storageKey = role === 'laser'
       ? 'zenmeter_laser'
       : (role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical'));
@@ -574,27 +572,35 @@ class UnifiedHardwarePortManager {
     let wasConnected = false;
     let manualDisconnect = false;
     let lastPort = null;
+    let lastSource = null;
 
     try {
       wasConnected = localStorage.getItem(`${storageKey}_was_connected`) === 'true';
       manualDisconnect = localStorage.getItem(`${storageKey}_manual_disconnect`) === 'true';
       lastPort = localStorage.getItem(`${storageKey}_last_port`);
+      lastSource = localStorage.getItem(`${storageKey}_source`);
     } catch (_) { }
 
     if (!wasConnected || manualDisconnect || !lastPort) {
       return null;
     }
 
+    // Check if this is a server-managed port or client WebSerial port
+    const availablePorts = await this.getAvailablePorts(role, stageId).catch(() => []);
+    const isServer = this.isServerMachine();
+    if (!isServer && lastSource !== 'server' && !this.isSupported()) {
+      return null;
+    }
+
     // Verify if lastPort is still physically present on this machine before restoring!
     try {
-      const availablePorts = await this.getAvailablePorts(role, stageId);
       const lastKey = extractComKey(lastPort);
       const isStillPresent = availablePorts.some(p => {
         const pKey = extractComKey(p.value);
         return pKey && lastKey ? pKey === lastKey : p.value === lastPort;
       });
 
-      if (!isStillPresent) {
+      if (availablePorts.length > 0 && !isStillPresent) {
         console.warn(`[UnifiedPortManager] Restore ${role} skipped: port ${lastPort} is not physically connected.`);
         try {
           localStorage.setItem(`${storageKey}_was_connected`, 'false');

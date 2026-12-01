@@ -58,7 +58,7 @@ const Stage08Service = {
     };
   },
 
-  async checkDuplicateDetails({ meterSerial, nicSerial, chipUid, imeiNo }) {
+  async checkDuplicateDetails({ meterSerial, nicSerial, chipUid, imeiNo, seals = {} }) {
     const { query } = require('../../../core/database/connection');
     const result = {
       isDuplicate: false,
@@ -103,8 +103,8 @@ const Stage08Service = {
       // 2. Check Chip UID
       if (cleanUid && !cleanUid.includes('undefined') && !cleanUid.includes('null') && cleanUid !== 'UID-') {
         const s8 = await query.get(
-          `SELECT id FROM stage08_pvc_seal_records WHERE uid = ? AND (UPPER(test_status) = 'PASS' OR UPPER(test_status) = 'VERIFIED') LIMIT 1`,
-          [cleanUid]
+          `SELECT id FROM stage08_pvc_seal_records WHERE (uid = ? OR uid = ?) AND (UPPER(test_status) = 'PASS' OR UPPER(test_status) = 'VERIFIED') LIMIT 1`,
+          [cleanUid, `UID-${cleanUid}`]
         );
         const mm = !s8 ? await query.get(
           `SELECT id FROM meter_mapping WHERE chip_uid = ? AND stage08_status = 'PASS' LIMIT 1`,
@@ -153,6 +153,54 @@ const Stage08Service = {
           result.isDuplicate = true;
         }
       }
+
+      // 5. Check PVC Seal barcodes against saved Stage 8 records in DB
+      if (seals && typeof seals === 'object') {
+        const sealFieldColMap = {
+          hologramSeal1: 'hologram_seal_1',
+          hologramSeal2: 'hologram_seal_2',
+          hologramSeal3: 'hologram_seal_3',
+          hologramSeal4: 'hologram_seal_4',
+          hologramSeal5: 'hologram_seal_5',
+          hologramSeal6: 'hologram_seal_6',
+          hologramSeal7: 'hologram_seal_7',
+          hologramSeal8: 'hologram_seal_8',
+          meterLeftSeal1: 'meter_left_seal_1',
+          meterLeftSeal2: 'meter_left_seal_2',
+          meterRightSeal1: 'meter_right_seal_1',
+          meterRightSeal2: 'meter_right_seal_2',
+          modemSeal: 'modem_seal',
+          looseSeal1: 'loose_seal_1',
+          looseSeal2: 'loose_seal_2',
+          looseSeal3: 'loose_seal_3'
+        };
+
+        const sealCols = Object.values(sealFieldColMap);
+        const sealOrSql = sealCols.map(col => `${col} = ?`).join(' OR ');
+        const checkedValues = new Map();
+
+        for (const [sealKey, dbCol] of Object.entries(sealFieldColMap)) {
+          const rawVal = seals[sealKey] ?? seals[dbCol];
+          const cleanSeal = rawVal ? String(rawVal).trim() : '';
+          if (!cleanSeal || cleanSeal.includes('undefined') || cleanSeal.includes('null')) continue;
+
+          let isMatch = checkedValues.get(cleanSeal);
+          if (isMatch === undefined) {
+            const matchRow = await query.get(
+              `SELECT id FROM stage08_pvc_seal_records WHERE (${sealOrSql}) AND (UPPER(test_status) = 'PASS' OR UPPER(test_status) = 'VERIFIED') LIMIT 1`,
+              sealCols.map(() => cleanSeal)
+            );
+            isMatch = Boolean(matchRow);
+            checkedValues.set(cleanSeal, isMatch);
+          }
+
+          if (isMatch) {
+            result.duplicateFields[sealKey] = true;
+            result.duplicateReasons[sealKey] = `Seal '${cleanSeal}' already saved in DB`;
+            result.isDuplicate = true;
+          }
+        }
+      }
     } catch (err) {
       console.warn('[Stage08] checkDuplicateDetails error:', err.message);
     }
@@ -175,10 +223,13 @@ const Stage08Service = {
     operatorId = 'OPERATOR-08',
     stationId = 'STATION-08',
     formId = null,
-    status = 'PASS'
+    status = 'PASS',
+    failureReason = null
   }) {
     const { query } = require('../../../core/database/connection');
-    const finalStatus = status === 'FAIL' ? 'FAIL' : 'PASS';
+    const statusUpper = String(status || 'PASS').trim().toUpperCase();
+    const finalStatus = statusUpper === 'FAIL' ? 'FAIL' : statusUpper === 'DUPLICATE' ? 'DUPLICATE' : 'PASS';
+    const safeMeterSerial = meterSerial || imeiNo || nicSerial || 'UNKNOWN';
 
     // 0. Guard against duplicate save in Stage 8
     if (finalStatus === 'PASS') {
@@ -186,7 +237,8 @@ const Stage08Service = {
         meterSerial,
         nicSerial,
         chipUid,
-        imeiNo
+        imeiNo,
+        seals
       });
       if (dupCheck.isDuplicate) {
         return {
@@ -224,11 +276,12 @@ const Stage08Service = {
 
     // Meter Reader fields:
     const reader = seals.meter_reader || meterReader || {};
-    const readerUid = chipUid || reader.uid || (meterSerial ? `UID-${meterSerial}` : null);
+    const rawUid = chipUid || reader.uid || meterSerial || null;
+    const readerUid = rawUid ? String(rawUid).trim().replace(/^UID-/i, '') : null;
     const readerImei = imeiNo || reader.imei || null;
     const readerNic = nicSerial || reader.nicSn || null;
-    const readerDb = reader.db || (finalStatus === 'PASS' ? 'SAVED' : 'NOT SAVED');
-    const readerResult = reader.result || (finalStatus === 'PASS' ? 'All Step Completed' : 'FAILED');
+    const readerDb = reader.db || 'SAVED';
+    const readerResult = reader.result || (finalStatus === 'PASS' ? 'All Step Completed' : finalStatus === 'DUPLICATE' ? 'Duplicate Detected' : 'FAILED');
 
     // PVC seal left/right backward-compatibility:
     const pvcSealLeft = meterLeftSeal1 || hologramSeal1 || seals.seal_barcode || null;
@@ -253,23 +306,32 @@ const Stage08Service = {
       }
     }
 
-    // 1. Run StageEngineService to record stage test result, update meters table & test_sessions
+    // 1. Run StageEngineService to record stage test result (skip for DUPLICATE so existing PASS state is preserved)
     let engineResult = null;
-    try {
-      engineResult = await StageEngineService.runStage(
-        meterSerial,
-        8,
-        operatorId,
-        stationId,
-        finalStatus,
-        { measurements: { ...seals, meter_serial: meterSerial, status: finalStatus }, bypass_interlock: true }
-      );
-    } catch (e) {
-      console.warn('[Stage08] runStage error:', e.message);
+    if (finalStatus !== 'DUPLICATE') {
+      try {
+        engineResult = await StageEngineService.runStage(
+          meterSerial,
+          8,
+          operatorId,
+          stationId,
+          finalStatus,
+          { measurements: { ...seals, meter_serial: meterSerial, status: finalStatus }, bypass_interlock: true }
+        );
+      } catch (e) {
+        console.warn('[Stage08] runStage error:', e.message);
+      }
     }
 
-    // 2. Insert into stage08_pvc_seal_records table
+    // 2. Insert into stage08_pvc_seal_records table (ensure CHECK constraint allows DUPLICATE)
     try {
+      if (finalStatus === 'DUPLICATE') {
+        try {
+          await query.run(`ALTER TABLE stage08_pvc_seal_records DROP CONSTRAINT IF EXISTS stage08_pvc_seal_records_test_status_check`);
+          await query.run(`ALTER TABLE stage08_pvc_seal_records ALTER COLUMN test_status TYPE VARCHAR(20)`);
+          await query.run(`ALTER TABLE stage08_pvc_seal_records ADD CONSTRAINT stage08_pvc_seal_records_test_status_check CHECK (test_status IN ('PASS', 'FAIL', 'DUPLICATE'))`);
+        } catch (_) { }
+      }
       await query.run(
         `INSERT INTO stage08_pvc_seal_records (
            meter_serial_no,
@@ -297,6 +359,7 @@ const Stage08Service = {
            loose_seal_3,
            scanned_nic,
            test_status,
+           failure_reason,
            operator_id,
            seals_data,
            created_at
@@ -304,11 +367,11 @@ const Stage08Service = {
            ?, ?, ?, ?, ?, ?, ?,
            ?, ?, ?, ?, ?, ?, ?, ?,
            ?, ?, ?, ?, ?, ?, ?, ?, ?,
-           ?, ?, ?::jsonb, CURRENT_TIMESTAMP
+           ?, ?, ?, ?::jsonb, CURRENT_TIMESTAMP
          )
          RETURNING id`,
         [
-          meterSerial,
+          safeMeterSerial,
           formId || 'WORK-STG8-001',
           readerUid,
           readerImei,
@@ -333,6 +396,7 @@ const Stage08Service = {
           looseSeal3,
           scannedNic,
           finalStatus,
+          failureReason,
           operatorId,
           JSON.stringify(seals)
         ]
@@ -341,7 +405,8 @@ const Stage08Service = {
       console.warn('[Stage08] stage08_pvc_seal_records error:', e.message);
     }
 
-    // 3. Upsert into meter_mapping table
+    // 3. Upsert into meter_mapping table (skip for DUPLICATE so existing PASS mapping is preserved)
+    if (finalStatus !== 'DUPLICATE') {
     try {
       const existing = await query.get(
         `SELECT id, meter_serial_no, pcb_serial_no, nic_serial_no FROM meter_mapping WHERE meter_serial_no = ? OR pcb_serial_no = ? OR nic_serial_no = ? LIMIT 1`,
@@ -360,8 +425,8 @@ const Stage08Service = {
              chip_uid = COALESCE(?, chip_uid),
              pvc_seal_left = COALESCE(?, pvc_seal_left),
              pvc_seal_right = COALESCE(?, pvc_seal_right),
-             current_stage = GREATEST(COALESCE(current_stage, 1), 9),
-             overall_status = 'IN_PROGRESS',
+             current_stage = CASE WHEN ? = 'PASS' THEN GREATEST(COALESCE(current_stage, 1), 9) ELSE current_stage END,
+             overall_status = CASE WHEN ? = 'PASS' THEN 'IN_PROGRESS' ELSE overall_status END,
              updated_at = CURRENT_TIMESTAMP
            WHERE id = ?`,
           [
@@ -373,6 +438,8 @@ const Stage08Service = {
             chipUid || null,
             pvcSealLeft || null,
             pvcSealRight || null,
+            finalStatus,
+            finalStatus,
             existing.id
           ]
         );
@@ -410,20 +477,21 @@ const Stage08Service = {
     } catch (e) {
       console.warn('[Stage08] meter_mapping upsert error:', e.message);
     }
+    }
 
-    // 4. Update stage_work_forms completed count
+    // 4. Sync stage_work_forms completed count from actual stage08_pvc_seal_records count
     let completedCount = null;
     if (formId && finalStatus === 'PASS') {
       try {
+        const countRow = await query.get(
+          `SELECT COUNT(*)::int AS cnt FROM stage08_pvc_seal_records WHERE work_id = ? AND UPPER(test_status) IN ('PASS', 'VERIFIED')`,
+          [String(formId)]
+        );
+        completedCount = countRow?.cnt ?? 0;
         await query.run(
-          `UPDATE stage_work_forms SET completed_quantity = COALESCE(completed_quantity, 0) + 1, updated_at = CURRENT_TIMESTAMP WHERE form_id = ? OR id = ?`,
-          [formId, isNaN(Number(formId)) ? -1 : Number(formId)]
+          `UPDATE stage_work_forms SET completed_quantity = ?, updated_at = CURRENT_TIMESTAMP WHERE form_id = ? OR id = ?`,
+          [completedCount, formId, isNaN(Number(formId)) ? -1 : Number(formId)]
         );
-        const updatedForm = await query.get(
-          `SELECT completed_quantity FROM stage_work_forms WHERE form_id = ? OR id = ? LIMIT 1`,
-          [formId, isNaN(Number(formId)) ? -1 : Number(formId)]
-        );
-        completedCount = updatedForm?.completed_quantity;
       } catch (e) { }
     }
 
@@ -453,7 +521,8 @@ const Stage08Service = {
       meterSerial: meterNo,
       nicSerial: scannedNic || readerNic,
       chipUid,
-      imeiNo
+      imeiNo,
+      seals
     });
 
     if (dupCheck.isDuplicate) {
@@ -533,34 +602,152 @@ const Stage08Service = {
   },
 
   async getRecords(params = {}) {
-    const limit = Number(params.limit) || 50;
+    const limit = Number(params.limit) || 100;
     const { query } = require('../../../core/database/connection');
     try {
+      const whereClauses = [];
+      const sqlParams = [];
+
+      if (params.work_id) {
+        whereClauses.push(`r.work_id = ?`);
+        sqlParams.push(String(params.work_id).trim());
+      }
+
+      if (params.status) {
+        const st = String(params.status).trim().toUpperCase();
+        if (st === 'PASS' || st === 'VERIFIED' || st === 'CON') {
+          whereClauses.push(`UPPER(r.test_status) IN ('PASS', 'VERIFIED')`);
+        } else {
+          whereClauses.push(`UPPER(r.test_status) = ?`);
+          sqlParams.push(st);
+        }
+      }
+
+      if (params.operator_id) {
+        const op = String(params.operator_id).trim();
+        whereClauses.push(`(LOWER(COALESCE(r.operator_id, '')) = LOWER(?) OR LOWER(COALESCE(u.employee_id, '')) = LOWER(?) OR LOWER(COALESCE(u.user_name, '')) = LOWER(?) OR LOWER(COALESCE(u.name, '')) = LOWER(?))`);
+        sqlParams.push(op, op, op, op);
+      }
+
+      if (params.search) {
+        const term = `%${String(params.search).trim()}%`;
+        whereClauses.push(`(
+          r.meter_serial_no ILIKE ? OR
+          COALESCE(r.work_id, '') ILIKE ? OR
+          COALESCE(r.uid, '') ILIKE ? OR
+          COALESCE(r.imei_no, '') ILIKE ? OR
+          COALESCE(r.nic_sr_no, '') ILIKE ? OR
+          COALESCE(r.scanned_nic, '') ILIKE ? OR
+          COALESCE(r.operator_id, '') ILIKE ? OR
+          COALESCE(u.name, '') ILIKE ?
+        )`);
+        sqlParams.push(term, term, term, term, term, term, term, term);
+      }
+
+      const roleType = String(params.role_type || '').toUpperCase();
+      if (roleType === 'OPERATOR') {
+        whereClauses.push(`(u.role IS NULL OR (UPPER(u.role) NOT LIKE '%SUPERVISOR%' AND UPPER(u.role) NOT LIKE '%QC%' AND UPPER(u.role) NOT LIKE '%QUALITY%'))`);
+      }
+
+      const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+      sqlParams.push(limit);
+
       const records = await query.all(
-        `SELECT * FROM stage08_pvc_seal_records ORDER BY id DESC LIMIT ?`,
-        [limit]
+        `SELECT r.*,
+                wf.batch_no,
+                wf.month_year,
+                wf.form_title,
+                wf.target_quantity,
+                (SELECT COUNT(*)::int FROM stage08_pvc_seal_records s8 WHERE s8.work_id = r.work_id AND UPPER(s8.test_status) IN ('PASS', 'VERIFIED')) as completed_quantity,
+                wf.created_by as work_created_by,
+                wf.updated_by as work_updated_by,
+                wf.created_at as work_created_at,
+                wf.updated_at as work_updated_at,
+                COALESCE(ps.stage_name, wf.stage_name, 'PVC Seal (Tag)') as stage_name,
+                u.name as resolved_operator_name,
+                COALESCE(u.role, 'OPERATOR') as resolved_user_role
+         FROM stage08_pvc_seal_records r
+         LEFT JOIN stage_work_forms wf ON r.work_id = wf.form_id
+         LEFT JOIN production_stages ps ON ps.stage_number = 8
+         LEFT JOIN users u ON (r.operator_id = u.employee_id OR r.operator_id = u.user_name OR r.operator_id = u.name)
+         ${whereSql}
+         ORDER BY r.id DESC LIMIT ?`,
+        sqlParams
       );
       if (records && records.length > 0) {
-        return records.map(r => ({
-          ...r,
-          record_id: r.id,
-          meter_no: r.meter_serial_no,
-          meter_serial: r.meter_serial_no,
-          seal_barcode: r.meter_left_seal_1 || r.hologram_seal_1 || `SEAL-${r.meter_serial_no}`,
-          status: r.test_status === 'PASS' ? 'VERIFIED' : r.test_status,
-          time: r.created_at ? new Date(r.created_at).toLocaleTimeString() : 'N/A'
-        }));
+        return records.map(r => this.formatRecordRow(r));
       }
-    } catch (_) { }
+      return [];
+    } catch (err) {
+      console.warn('[Stage08] getRecords error:', err.message);
+    }
     const records = await StageEngineService.getRecords(8, limit);
     return records.map(r => ({
       ...r,
+      stage_id: 8,
+      stage_name: 'PVC Seal (Tag)',
       seal_barcode: r.measurements?.meterLeftSeal1 || r.measurements?.seal_barcode || r.seal_barcode || `SEAL-${r.meter_no}`,
       meter_serial: r.meter_no,
+      meter_serial_no: r.meter_no,
       seals: r.measurements || {},
-      status: r.status === 'PASS' ? 'VERIFIED' : r.status,
+      status: r.status || 'PASS',
       time: r.created_at ? new Date(r.created_at).toLocaleTimeString() : 'N/A'
     }));
+  },
+
+  formatRecordRow(r) {
+    const opName = r.resolved_operator_name || '';
+    const opId = r.operator_id || '';
+    const operatorDisplay = opName && opId && opName !== opId
+      ? `${opName} (${opId})`
+      : (opName || opId || 'Operator');
+
+    return {
+      ...r,
+      uid: r.uid ? String(r.uid).trim().replace(/^UID-/i, '') : r.uid,
+      record_id: r.id,
+      stage_id: 8,
+      stage_name: r.stage_name || 'PVC Seal (Tag)',
+      meter_no: r.meter_serial_no,
+      meter_serial: r.meter_serial_no,
+      seal_barcode: r.meter_left_seal_1 || r.hologram_seal_1 || `SEAL-${r.meter_serial_no}`,
+      operator_display: operatorDisplay,
+      user_role: r.resolved_user_role || 'OPERATOR',
+      status: r.test_status || 'PASS',
+      time: r.created_at ? new Date(r.created_at).toLocaleTimeString() : 'N/A'
+    };
+  },
+
+  async getRecordById(recordId) {
+    const { query } = require('../../../core/database/connection');
+    try {
+      const r = await query.get(
+        `SELECT r.*,
+                wf.batch_no,
+                wf.month_year,
+                wf.form_title,
+                wf.target_quantity,
+                (SELECT COUNT(*)::int FROM stage08_pvc_seal_records s8 WHERE s8.work_id = r.work_id AND UPPER(s8.test_status) IN ('PASS', 'VERIFIED')) as completed_quantity,
+                wf.created_by as work_created_by,
+                wf.updated_by as work_updated_by,
+                wf.created_at as work_created_at,
+                wf.updated_at as work_updated_at,
+                COALESCE(ps.stage_name, wf.stage_name, 'PVC Seal (Tag)') as stage_name,
+                u.name as resolved_operator_name,
+                COALESCE(u.role, 'OPERATOR') as resolved_user_role
+         FROM stage08_pvc_seal_records r
+         LEFT JOIN stage_work_forms wf ON r.work_id = wf.form_id
+         LEFT JOIN production_stages ps ON ps.stage_number = 8
+         LEFT JOIN users u ON (r.operator_id = u.employee_id OR r.operator_id = u.user_name OR r.operator_id = u.name)
+         WHERE r.id = ?
+         LIMIT 1`,
+        [Number(recordId)]
+      );
+      return r ? this.formatRecordRow(r) : null;
+    } catch (err) {
+      console.warn('[Stage08] getRecordById error:', err.message);
+      return null;
+    }
   },
 
   async getStatus(meterNo) {

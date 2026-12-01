@@ -404,7 +404,17 @@ export function OperatorDashboardView() {
   const [timeframe, setTimeframe] = useState('day'); // 'shift', 'day', 'week', 'month', 'year'
   const [selectedShift, setSelectedShift] = useState('ALL');
   const [selectedOperator, setSelectedOperator] = useState(user?.employee_id || 'ALL');
-  const [selectedStage, setSelectedStage] = useState(user?.stage_id ? String(user.stage_id) : 'ALL');
+  const [selectedStage, setSelectedStage] = useState(() => {
+    if (selectedStageId && selectedStageId !== 'all') return String(selectedStageId);
+    if (user?.stage_id) return String(user.stage_id);
+    return 'ALL';
+  });
+
+  useEffect(() => {
+    if (selectedStageId && selectedStageId !== 'all') {
+      setSelectedStage(String(selectedStageId));
+    }
+  }, [selectedStageId]);
 
   // Load Assignments & Auto-Select Assigned Stage
   useEffect(() => {
@@ -412,12 +422,12 @@ export function OperatorDashboardView() {
       .then(res => {
         const list = res.assignments || res.data || [];
         setAssignments(list);
-        if (list.length > 0 && list[0].stage_id) {
+        if ((!selectedStageId || selectedStageId === 'all') && list.length > 0 && list[0].stage_id) {
           setSelectedStage(String(list[0].stage_id));
         }
       })
       .catch(err => console.error(err));
-  }, []);
+  }, [selectedStageId]);
 
   // Fetch Operator Analytics when filters change
   useEffect(() => {
@@ -443,11 +453,13 @@ export function OperatorDashboardView() {
   const summary = analytics?.summary || {};
   const opInfo = analytics?.operator || {};
   const currentShift = opInfo?.currentShift || {};
-  const isStage4Dashboard = Number(selectedStageId) === 4 || String(selectedStage) === '4' || Number(user?.stage_id) === 4;
+  const isStage4Dashboard = Number(selectedStageId) === 4 || (String(selectedStage) === '4' && Number(selectedStageId) !== 8) || (!selectedStageId && Number(user?.stage_id) === 4);
+  const isStage8Dashboard = Number(selectedStageId) === 8 || String(selectedStage) === '8';
+  const isMinimalOperatorDashboard = isStage4Dashboard || isStage8Dashboard;
 
   return (
     <>
-      {!isStage4Dashboard && (
+      {!isMinimalOperatorDashboard && (
         <>
           {/* 1. Header & Controls */}
           <div className="row mb-4">
@@ -543,7 +555,7 @@ export function OperatorDashboardView() {
         </>
       )}
 
-      {isStage4Dashboard && (
+      {isMinimalOperatorDashboard && (
         <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
           <div>
             <h3 className="fs-4 fw-bold text-dark mb-0">Analytics & Production Reports</h3>
@@ -672,8 +684,8 @@ export function OperatorDashboardView() {
         </div>
       )}
 
-      {/* 5-8. Production Stage Work, Shift-Wise Performance, Assigned Stages & Execution History (Hidden on Stage 4 Dashboard) */}
-      {!isStage4Dashboard && (
+      {/* 5-8. Production Stage Work, Shift-Wise Performance, Assigned Stages & Execution History (Hidden on Stage 4 & Stage 8 Dashboard) */}
+      {!isMinimalOperatorDashboard && (
         <>
           {/* 5. Production Stage Work & Quality Performance Breakdown Table */}
           <div className="row mb-4">

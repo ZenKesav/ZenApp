@@ -803,7 +803,7 @@ export default function Stage08Page() {
         const validNic = (meterData?.nicSrNo && meterData?.nicSrNo !== 'Duplicate')
           ? String(meterData.nicSrNo).trim()
           : (fieldValues.nicSerialNumber?.trim() || '');
-        const validUid = meterData?.uid || (validSerial ? `UID-${validSerial}` : '');
+        const validUid = String(meterData?.uid || validSerial || '').replace(/^UID-/i, '');
 
         const dupFields = res.duplicateFields || {
           uid: Boolean(validUid),
@@ -821,12 +821,15 @@ export default function Stage08Page() {
           meterSn: validSerial,
           imei: validImei,
           nicSn: validNic,
-          db: 'Not Saved',
+          db: res.db || 'SAVED',
           result: 'Duplicate Detected'
         });
 
         if (validSerial) {
           setMeterSerial(validSerial);
+        }
+        if (String(res?.db || '').trim().toUpperCase() === 'SAVED') {
+          fetchRecords();
         }
         return;
       }
@@ -836,7 +839,7 @@ export default function Stage08Page() {
         const validSerial = meterData?.serialNo ? String(meterData.serialNo).trim() : '';
         const validImei = meterData?.imeiNo ? String(meterData.imeiNo).trim() : '';
         const validNic = meterData?.nicSrNo ? String(meterData.nicSrNo).trim() : (fieldValues.nicSerialNumber?.trim() || '');
-        const validUid = savedRecord?.uid || meterData?.uid || meterData?.recordId || `UID-${validSerial || Date.now()}`;
+        const validUid = String(savedRecord?.uid || meterData?.uid || meterData?.recordId || validSerial || Date.now()).replace(/^UID-/i, '');
 
         setDuplicateFields({});
         setDuplicateReasons({});
@@ -865,7 +868,7 @@ export default function Stage08Page() {
         const validSerial = meterData?.serialNo ? String(meterData.serialNo).trim() : '';
         const validImei = meterData?.imeiNo ? String(meterData.imeiNo).trim() : '';
         const validNic = meterData?.nicSrNo ? String(meterData.nicSrNo).trim() : '';
-        const validUid = meterData?.uid || (validSerial ? `UID-${validSerial}` : '');
+        const validUid = String(meterData?.uid || validSerial || '').replace(/^UID-/i, '');
 
         setDuplicateFields({});
         setDuplicateReasons({});
@@ -883,6 +886,10 @@ export default function Stage08Page() {
         if (validSerial) {
           setMeterSerial(validSerial);
         }
+
+        if (String(res?.db || '').trim().toUpperCase() === 'SAVED') {
+          fetchRecords();
+        }
       }
     } catch (err) {
       const errData = err?.data || err?.response?.data || {};
@@ -893,7 +900,7 @@ export default function Stage08Page() {
         const validNic = (meterData?.nicSrNo && meterData?.nicSrNo !== 'Duplicate')
           ? String(meterData.nicSrNo).trim()
           : (fieldValues.nicSerialNumber?.trim() || '');
-        const validUid = meterData?.uid || (validSerial ? `UID-${validSerial}` : '');
+        const validUid = String(meterData?.uid || validSerial || '').replace(/^UID-/i, '');
 
         setDuplicateFields(errData.duplicateFields || { uid: true, meterSn: true, imei: true, nicSn: true });
         setDuplicateReasons(errData.duplicateReasons || {});
@@ -918,7 +925,7 @@ export default function Stage08Page() {
       const validSerial = meterData?.serialNo ? String(meterData.serialNo).trim() : '';
       const validImei = meterData?.imeiNo ? String(meterData.imeiNo).trim() : '';
       const validNic = meterData?.nicSrNo ? String(meterData.nicSrNo).trim() : '';
-      const validUid = meterData?.uid || (validSerial ? `UID-${validSerial}` : '');
+      const validUid = String(meterData?.uid || validSerial || '').replace(/^UID-/i, '');
 
       setDuplicateFields({});
       setDuplicateReasons({});
@@ -945,7 +952,7 @@ export default function Stage08Page() {
     const demoImei = `86492004${randomSuffix}`;
     const scannedNic = fieldValues.nicSerialNumber?.trim();
     const demoNic = scannedNic || `NIC-ZG-${demoSerial}`;
-    const demoUid = `UID-${demoSerial}`;
+    const demoUid = demoSerial;
 
     // Check if demo meter or scanned NIC is already in records
     const isExistingRecord = records.some(
@@ -1059,6 +1066,29 @@ export default function Stage08Page() {
           deviceId: webSerialService.deviceId,
           checking: false
         });
+      } else if (!manualDisconnectedRef.current && checkMounted()) {
+        // Fallback: check if backend server optical port is already connected
+        const srvRes = await stage08Service.getOpticalStatus({
+          deviceId: webSerialService.deviceId,
+          tunnelId: opticalStatusRef.current?.tunnelId || ''
+        }).catch(() => null);
+        if (srvRes?.connected && srvRes?.port && checkMounted()) {
+          setSelectedOpticalPort(srvRes.port);
+          setSelectedPortId(srvRes.port);
+          setOpticalStatus({
+            connected: true,
+            port: srvRes.port,
+            friendlyName: srvRes.friendlyName || srvRes.port,
+            baudRate: usbSerialConfig.baudRate,
+            ports: await unifiedHardwarePortManager.getAvailablePorts('optical', 8, null, srvRes.port),
+            source: 'server',
+            tunnelId: null,
+            deviceId: webSerialService.deviceId,
+            checking: false
+          });
+        } else if (checkMounted()) {
+          setOpticalStatus(prev => ({ ...prev, checking: false }));
+        }
       }
     } catch (optErr) {
       console.warn('[Stage08] Optical auto-reconnect note:', optErr.message);
@@ -1160,7 +1190,13 @@ export default function Stage08Page() {
 
         setActiveWorkForm(assigned || null);
         if (assigned) {
-          setCompletedCount(assigned.completed_quantity || 0);
+          try {
+            const recRes = await stage08Service.getRecords({ work_id: assigned.form_id, status: 'PASS', limit: 1000 });
+            const recList = Array.isArray(recRes) ? recRes : (recRes?.records || recRes?.data || []);
+            setCompletedCount(recList.length);
+          } catch (_) {
+            setCompletedCount(0);
+          }
         }
       } else {
         setActiveWorkForm(null);
@@ -1176,9 +1212,17 @@ export default function Stage08Page() {
   const fetchRecords = async () => {
     setLoadingRecords(true);
     try {
-      const res = await stage08Service.getRecords({ limit: 50 });
+      const res = await stage08Service.getRecords({ limit: 100 });
       const list = Array.isArray(res) ? res : (res?.records || res?.data || []);
       setRecords(list);
+      if (activeWorkForm?.form_id) {
+        const workCompleted = list.filter(
+          r =>
+            String(r.work_id || '') === String(activeWorkForm.form_id) &&
+            ['PASS', 'VERIFIED'].includes(String(r.test_status || r.status || '').toUpperCase())
+        ).length;
+        setCompletedCount(workCompleted);
+      }
     } catch (err) {
       console.warn('[Stage08] Error loading records:', err.message);
     } finally {
@@ -1206,6 +1250,27 @@ export default function Stage08Page() {
       ...prev,
       [key]: value
     }));
+
+    setDuplicateFields(prev => {
+      if (!prev || (!prev[key] && !(key === 'nicSerialNumber' && prev.nicSn))) return prev;
+      const next = { ...prev };
+      delete next[key];
+      if (key === 'nicSerialNumber') delete next.nicSn;
+      return next;
+    });
+
+    setDuplicateReasons(prev => {
+      if (!prev || (!prev[key] && !(key === 'nicSerialNumber' && prev.nicSn))) return prev;
+      const next = { ...prev };
+      delete next[key];
+      if (key === 'nicSerialNumber') delete next.nicSn;
+      return next;
+    });
+
+    if (meterReadStatus === 'duplicate' || meterReadStatus === 'failed') {
+      autoReadTriggeredRef.current = false;
+      setMeterReadStatus(null);
+    }
   };
 
   const handleMeterReaderChange = (key, value) => {
@@ -1363,7 +1428,7 @@ export default function Stage08Page() {
         setMeterReaderData(prev => ({
           ...prev,
           status: 'Duplicate',
-          nicSn: demoNic,
+          nicSn: prev.nicSn || fieldValues.nicSerialNumber?.trim() || '',
           db: 'Not Saved',
           result: 'Duplicate Detected'
         }));
@@ -1424,7 +1489,7 @@ export default function Stage08Page() {
                   <span className="d-inline-flex align-items-center gap-1.5">
                     <i className="ti ti-id-badge text-primary fs-5"></i>
                     <strong className="text-dark me-1">ACTIVE WORK ID:</strong>
-                    <span className="text-primary fw-bold">{activeWorkForm.form_id}</span>
+                    <span className="text-dark fw-bold">{activeWorkForm.form_id}</span>
                   </span>
                   <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
                   <span>
@@ -1558,13 +1623,26 @@ export default function Stage08Page() {
             <div className="row row-cols-2 row-cols-sm-3 row-cols-md-5 g-3">
               {activeFields.map((field) => {
                 const val = fieldValues[field.key] || '';
-                const isNicDup = field.key === 'nicSerialNumber' && Boolean(
-                  duplicateFields.nicSn ||
-                  duplicateFields.nicSerialNumber ||
-                  (val.trim() && records.some(r =>
-                    (r.nic_sr_no && r.nic_sr_no.trim() === val.trim()) ||
-                    (r.scanned_nic && r.scanned_nic.trim() === val.trim())
-                  ))
+                const trimmedVal = val.trim();
+                const isJustSaved = meterReadStatus === 'success';
+                const sealCols = [
+                  'hologram_seal_1', 'hologram_seal_2', 'hologram_seal_3', 'hologram_seal_4',
+                  'hologram_seal_5', 'hologram_seal_6', 'hologram_seal_7', 'hologram_seal_8',
+                  'meter_left_seal_1', 'meter_left_seal_2', 'meter_right_seal_1', 'meter_right_seal_2',
+                  'modem_seal', 'loose_seal_1', 'loose_seal_2', 'loose_seal_3'
+                ];
+                const isFieldDup = !isJustSaved && Boolean(
+                  duplicateFields[field.key] ||
+                  (field.key === 'nicSerialNumber' && duplicateFields.nicSn) ||
+                  (trimmedVal && records.some(r => {
+                    const rStatus = String(r.test_status || r.status || '').toUpperCase();
+                    if (rStatus !== 'PASS' && rStatus !== 'VERIFIED') return false;
+                    if (field.key === 'nicSerialNumber') {
+                      return (r.nic_sr_no && String(r.nic_sr_no).trim() === trimmedVal) ||
+                        (r.scanned_nic && String(r.scanned_nic).trim() === trimmedVal);
+                    }
+                    return sealCols.some(col => r[col] && String(r[col]).trim() === trimmedVal);
+                  }))
                 );
 
                 return (
@@ -1575,8 +1653,8 @@ export default function Stage08Page() {
                           <i className={`ti ${field.icon || 'ti-tag'} text-primary`}></i>
                           {field.label}
                         </span>
-                        {/* Duplicate alert badge like IMEI for Active Security Seal Fields NIC SN */}
-                        {isNicDup && (
+                        {/* Duplicate alert badge for PVC Seal & NIC SN fields */}
+                        {isFieldDup && (
                           <span
                             className="badge bg-warning text-dark shadow-xs d-inline-flex align-items-center gap-1 fw-bold"
                             style={{
@@ -1587,7 +1665,11 @@ export default function Stage08Page() {
                               color: '#000000',
                               cursor: 'help'
                             }}
-                            title={duplicateReasons.nicSn || 'NIC SN already saved in DB'}
+                            title={
+                              duplicateReasons[field.key] ||
+                              (field.key === 'nicSerialNumber' ? duplicateReasons.nicSn : null) ||
+                              `${field.label} already saved in DB`
+                            }
                           >
                             <i className="ti ti-alert-triangle-filled text-dark" style={{ fontSize: '10px' }}></i>
                             Duplicate
@@ -1597,12 +1679,12 @@ export default function Stage08Page() {
                       <input
                         type="text"
                         ref={(el) => (inputRefs.current[field.key] = el)}
-                        className={`form-control form-control-sm py-1 font-mono ${isNicDup ? 'fw-bold' : 'fw-medium'}`}
+                        className={`form-control form-control-sm py-1 font-mono ${isFieldDup ? 'fw-bold' : 'fw-medium'}`}
                         value={val}
                         onChange={(e) => handleFieldValueChange(field.key, e.target.value)}
                         onKeyDown={(e) => handleKeyDown(e, field.key)}
                         style={
-                          isNicDup
+                          isFieldDup
                             ? {
                                 color: '#d97706',
                                 WebkitTextFillColor: '#d97706'

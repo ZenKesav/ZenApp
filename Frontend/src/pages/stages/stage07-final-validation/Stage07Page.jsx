@@ -100,7 +100,7 @@ export default function Stage07Page() {
                 <span className="input-group-text bg-light"><i className="ti ti-barcode"></i></span>
                 <input
                   type="text"
-                  className="form-control font-monospace fw-bold text-primary"
+                  className="form-control font-monospace fw-bold text-dark"
                   placeholder="Scan Meter Serial (e.g. ZM-MTR-2026-9001)..."
                   value={meterSerial}
                   onChange={(e) => setMeterSerial(e.target.value)}

@@ -113,7 +113,7 @@ export default function Stage02HistoryPage() {
                 <tr key={item.id}>
                   <td className="text-muted small">{idx + 1}</td>
                   <td>
-                    <span className="fw-semibold text-primary font-monospace">{item.serial}</span>
+                    <span className="fw-semibold text-dark font-monospace">{item.serial}</span>
                   </td>
                   <td>
                     <span className="font-monospace text-dark">{item.imei}</span>

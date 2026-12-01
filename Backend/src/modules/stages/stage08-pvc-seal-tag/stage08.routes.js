@@ -9,6 +9,7 @@ router.post('/test', optionalAuth, Stage08Controller.submitTest);
 router.post('/validate', optionalAuth, Stage08Controller.validatePair);
 router.post('/seal', optionalAuth, Stage08Controller.submitSeal);
 router.get('/records', optionalAuth, Stage08Controller.getRecords);
+router.get('/record/:id', optionalAuth, Stage08Controller.getRecordById);
 router.get('/optical-status', optionalAuth, Stage09Controller.checkOpticalCable);
 router.post('/optical-connect', optionalAuth, Stage09Controller.connectOpticalCable);
 router.post('/optical-disconnect', optionalAuth, Stage09Controller.disconnectOpticalCable);

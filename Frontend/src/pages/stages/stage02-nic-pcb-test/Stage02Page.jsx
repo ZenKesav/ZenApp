@@ -74,7 +74,7 @@ export default function Stage02Page() {
                 <span className="input-group-text bg-light"><i className="ti ti-scan"></i></span>
                 <input
                   type="text"
-                  className="form-control font-monospace fw-bold text-primary"
+                  className="form-control font-monospace fw-bold text-dark"
                   placeholder="Scan NIC QR/Barcode (e.g. NIC-ZM-8015)..."
                   value={nicSerial}
                   onChange={(e) => setNicSerial(e.target.value)}
@@ -145,7 +145,7 @@ export default function Stage02Page() {
               {records.map((r, idx) => (
                 <tr key={r.id || idx}>
                   <td className="text-secondary">{idx + 1}</td>
-                  <td className="fw-bold font-monospace text-primary">{r.nic_serial || '-'}</td>
+                  <td className="fw-bold font-monospace text-dark">{r.nic_serial || '-'}</td>
                   <td className="font-monospace small text-muted">{r.imei || '-'}</td>
                   <td><span className="badge bg-success-subtle text-success border font-monospace">{r.rssi || '-74 dBm'}</span></td>
                   <td><span className="badge bg-light text-dark border">{r.network || 'Airtel IoT'}</span></td>

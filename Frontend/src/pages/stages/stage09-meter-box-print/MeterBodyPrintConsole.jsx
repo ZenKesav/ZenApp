@@ -3252,7 +3252,7 @@ export default function MeterBodyPrintConsole({
                   <span className="d-inline-flex align-items-center gap-1.5">
                     <i className="ti ti-id-badge text-primary fs-5"></i>
                     <strong className="text-dark">ACTIVE WORK ID:</strong>{' '}
-                    <span className="text-primary fw-bold">{activeWorkForm.form_id}</span>
+                    <span className="text-dark fw-bold">{activeWorkForm.form_id}</span>
                   </span>
                   <span className="text-muted">|</span>
                   <span>
@@ -3527,7 +3527,7 @@ export default function MeterBodyPrintConsole({
                 <div className="d-flex align-items-center gap-2">
                   <i className="ti ti-adjustments-alt fs-4 text-primary"></i>
                   <h6 className="mb-0 fw-bold text-dark">
-                    Parameter Specifications: <span className="font-mono text-primary">{activeFormId}</span>
+                    Parameter Specifications: <span className="font-mono text-dark">{activeFormId}</span>
                   </h6>
                 </div>
 
@@ -3979,7 +3979,7 @@ export default function MeterBodyPrintConsole({
               {canManageWorkId && (
                 <div className="card-footer bg-white border-top py-3 px-4 d-flex align-items-center justify-content-between">
                   <span className="small text-muted font-mono">
-                    Active ID: <strong className="text-primary">{activeFormId}</strong> &bull; Changes ready to apply
+                    Active ID: <strong className="text-dark">{activeFormId}</strong> &bull; Changes ready to apply
                   </span>
                   <button
                     type="button"
@@ -4006,7 +4006,7 @@ export default function MeterBodyPrintConsole({
                       <span className="fw-bold text-dark small text-uppercase d-flex align-items-center gap-1.5">
                         <i className="ti ti-id-badge text-primary fs-5"></i>
                         <span>Active Work ID:</span>
-                        <span className="font-mono text-primary fw-bold ms-1">{activeFormId}</span>
+                        <span className="font-mono text-dark fw-bold ms-1">{activeFormId}</span>
                       </span>
                       <span className="badge bg-primary text-white font-mono px-2 py-0.5 small">
                         {activeWorkForm?.batch_no || ''}

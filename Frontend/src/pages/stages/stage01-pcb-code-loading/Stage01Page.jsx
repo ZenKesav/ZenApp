@@ -78,7 +78,7 @@ export default function Stage01Page() {
                 <span className="input-group-text bg-light"><i className="ti ti-scan"></i></span>
                 <input
                   type="text"
-                  className="form-control font-monospace fw-bold text-primary"
+                  className="form-control font-monospace fw-bold text-dark"
                   placeholder="Scan PCB QR/Barcode (e.g. PCB-ZM-9042)..."
                   value={pcbSerial}
                   onChange={(e) => setPcbSerial(e.target.value)}
@@ -159,7 +159,7 @@ export default function Stage01Page() {
               {records.map((r, idx) => (
                 <tr key={r.id || idx}>
                   <td className="text-secondary">{idx + 1}</td>
-                  <td className="fw-bold font-monospace text-primary">{r.pcb_serial || '-'}</td>
+                  <td className="fw-bold font-monospace text-dark">{r.pcb_serial || '-'}</td>
                   <td className="font-monospace small text-muted">{r.chip_uid || '-'}</td>
                   <td><span className="badge bg-light text-dark border">{r.fw_version || 'v3.14.2'}</span></td>
                   <td><span className="badge bg-light text-secondary border font-monospace">{r.checksum || '0x8FA4'}</span></td>

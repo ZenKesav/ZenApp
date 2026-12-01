@@ -61,10 +61,24 @@ export function AuthProvider({ children }) {
   const [notifications, setNotifications] = useState(initialNotifications);
   const [products, setProducts] = useState(initialProducts);
 
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('zenmeter_sidebar_collapsed') === 'true';
+    } catch (e) {
+      return false;
+    }
+  });
   const [isMobileOpen, setIsMobileOpen] = useState(false);
 
-  const toggleSidebar = () => setIsCollapsed(prev => !prev);
+  const toggleSidebar = () => {
+    setIsCollapsed(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('zenmeter_sidebar_collapsed', String(next));
+      } catch (e) { }
+      return next;
+    });
+  };
   const toggleMobileSidebar = () => setIsMobileOpen(prev => !prev);
   const closeMobileSidebar = () => setIsMobileOpen(false);
 

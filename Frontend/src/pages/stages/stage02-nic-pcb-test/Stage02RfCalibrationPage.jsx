@@ -69,7 +69,7 @@ export default function Stage02RfCalibrationPage() {
               <div className="p-3 bg-light rounded-3 mb-3">
                 <div className="d-flex justify-content-between align-items-center mb-1">
                   <span className="small text-muted">Measured Isolation Attenuation:</span>
-                  <span className="fw-bold font-monospace fs-5 text-primary">{shieldBoxAttenuation} dB</span>
+                  <span className="fw-bold font-monospace fs-5 text-dark">{shieldBoxAttenuation} dB</span>
                 </div>
                 <div className="d-flex justify-content-between align-items-center mb-1">
                   <span className="small text-muted">Required Specification:</span>

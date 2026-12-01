@@ -8,6 +8,7 @@ export const stage08Service = {
     const query = new URLSearchParams(params).toString();
     return request(`/stages/stage08/records${query ? `?${query}` : ''}`);
   },
+  getRecordById: (id) => request(`/stages/stage08/record/${encodeURIComponent(id)}`),
   getOpticalStatus: (params = {}) => {
     const query = new URLSearchParams(params).toString();
     return request(`/stages/stage08/optical-status${query ? `?${query}` : ''}`);

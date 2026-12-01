@@ -51,6 +51,19 @@ const Stage08Controller = {
     }
   },
 
+  async getRecordById(req, res, next) {
+    try {
+      const { id } = req.params;
+      const record = await Stage08Service.getRecordById(id);
+      if (!record) {
+        return res.status(404).json({ success: false, message: 'Stage 8 record not found.' });
+      }
+      return res.status(200).json({ success: true, data: record });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+  },
+
   async getStatus(req, res, next) {
     try {
       const { meterNo } = req.params;
@@ -118,7 +131,8 @@ const Stage08Controller = {
       const serialNo = meterData.serialNo ? String(meterData.serialNo).trim() : '';
       const imeiNo = meterData.imeiNo ? String(meterData.imeiNo).trim() : '';
       let meterNic = meterData.nicSrNo ? String(meterData.nicSrNo).trim() : '';
-      const uid = readResult?.savedRecord?.uid || meterData.uid || (serialNo ? `UID-${serialNo}` : `UID-${Date.now()}`);
+      const stripUidPrefix = (v) => (v ? String(v).trim().replace(/^UID-/i, '') : '');
+      let uid = stripUidPrefix(readResult?.savedRecord?.uid || meterData.uid) || serialNo || String(Date.now());
 
       // 2. If meter did not return NIC SN from optical DLMS, check meter_mapping and prior stage records by serial or IMEI
       if (!meterNic && (serialNo || imeiNo)) {
@@ -131,7 +145,8 @@ const Stage08Controller = {
             );
             if (mmSerial?.nic_serial_no) meterNic = mmSerial.nic_serial_no.trim();
             if (mmSerial?.chip_uid && (!meterData.uid || String(meterData.uid).startsWith('UID-'))) {
-              meterData.uid = mmSerial.chip_uid;
+              meterData.uid = stripUidPrefix(mmSerial.chip_uid);
+              uid = stripUidPrefix(mmSerial.chip_uid) || uid;
             }
           }
           if (!meterNic && imeiNo) {
@@ -141,7 +156,8 @@ const Stage08Controller = {
             );
             if (mmImei?.nic_serial_no) meterNic = mmImei.nic_serial_no.trim();
             if (mmImei?.chip_uid && (!meterData.uid || String(meterData.uid).startsWith('UID-'))) {
-              meterData.uid = mmImei.chip_uid;
+              meterData.uid = stripUidPrefix(mmImei.chip_uid);
+              uid = stripUidPrefix(mmImei.chip_uid) || uid;
             }
           }
           if (!meterNic && imeiNo) {
@@ -175,21 +191,45 @@ const Stage08Controller = {
       ).trim();
       const effectiveMeterNic = String(meterNic || meterData.nicSrNo || '').trim();
 
-      // Check Duplicate in DB: Before saving or matching, check if any meter details already exist in DB
+      // Check Duplicate in DB: Before saving or matching, check if any meter or PVC seal details already exist in DB
       const dupCheck = await Stage08Service.checkDuplicateDetails({
         meterSerial: serialNo,
         nicSerial: effectiveScannedNic || effectiveMeterNic,
         chipUid: uid,
-        imeiNo
+        imeiNo,
+        seals: seals || {}
       });
 
       if (dupCheck.isDuplicate) {
+        const dupReasonsText = Object.values(dupCheck.duplicateReasons || {}).filter(Boolean).join('; ') || 'Duplicate detected.';
+        await Stage08Service.saveStage08Record({
+          meterSerial: serialNo || imeiNo || effectiveScannedNic || 'UNKNOWN',
+          imeiNo: imeiNo || null,
+          nicSerial: effectiveMeterNic || effectiveScannedNic || null,
+          chipUid: uid,
+          seals: seals || {},
+          meterReader: {
+            uid,
+            status: 'Duplicate',
+            meterSn: serialNo || 'NOT DETECTED',
+            imei: imeiNo || 'NOT DETECTED',
+            nicSn: effectiveMeterNic || effectiveScannedNic || 'NOT DETECTED',
+            db: 'SAVED',
+            result: 'Duplicate Detected'
+          },
+          operatorId: effectiveOperator,
+          stationId: 'STATION-08',
+          formId: work_id,
+          status: 'DUPLICATE',
+          failureReason: dupReasonsText
+        });
+
         return res.status(200).json({
           success: true,
           matched: false,
           isDuplicate: true,
           status: 'Duplicate',
-          db: 'Not Saved',
+          db: 'SAVED',
           result: 'Duplicate Detected',
           duplicateFields: dupCheck.duplicateFields,
           duplicateReasons: dupCheck.duplicateReasons,
@@ -201,19 +241,20 @@ const Stage08Controller = {
             uid                                                  // Real UID displayed
           },
           savedRecord: { uid, serialNo },
-          message: 'Meter details already saved in DB. Duplicate detected.'
+          message: 'Meter details already saved in DB. Duplicate detected and logged.'
         });
       }
 
-      // Check match:
+      // Check match (NIC must match AND IMEI must be read from meter):
       const isNicMatched = Boolean(
         effectiveScannedNic &&
         effectiveMeterNic &&
         effectiveScannedNic.toLowerCase() === effectiveMeterNic.toLowerCase()
       );
+      const hasImei = Boolean(imeiNo);
 
-      // 4. If NIC matched:
-      if (isNicMatched) {
+      // 4. If NIC matched and IMEI read:
+      if (isNicMatched && hasImei) {
         const saveRes = await Stage08Service.saveStage08Record({
           meterSerial: serialNo,
           imeiNo,
@@ -276,16 +317,42 @@ const Stage08Controller = {
         });
       }
 
-      // 5. If NIC mismatch or missing:
-      const mismatchReason = !effectiveMeterNic
-        ? `NIC SN not detected from meter. Scanned NIC is '${effectiveScannedNic}'.`
-        : `NIC SN Mismatch! Scanned NIC '${effectiveScannedNic}' does not match Meter NIC '${effectiveMeterNic}'.`;
+      // 5. If IMEI missing, NIC missing, or NIC mismatch -> save FAIL record to DB:
+      const failureReason = !hasImei
+        ? (!effectiveMeterNic
+            ? `Meter IMEI and NIC SN not detected from meter. Scanned NIC is '${effectiveScannedNic}'.`
+            : `Meter IMEI not detected from meter.`)
+        : !effectiveMeterNic
+          ? `NIC SN not detected from meter. Scanned NIC is '${effectiveScannedNic}'.`
+          : `NIC SN Mismatch! Scanned NIC '${effectiveScannedNic}' does not match Meter NIC '${effectiveMeterNic}'.`;
+
+      await Stage08Service.saveStage08Record({
+        meterSerial: serialNo || imeiNo || effectiveScannedNic || 'UNKNOWN',
+        imeiNo: imeiNo || null,
+        nicSerial: effectiveMeterNic || null,
+        chipUid: uid,
+        seals: seals || {},
+        meterReader: {
+          uid,
+          status: 'FAIL',
+          meterSn: serialNo || 'NOT DETECTED',
+          imei: imeiNo || 'NOT DETECTED',
+          nicSn: effectiveMeterNic || 'NOT DETECTED',
+          db: 'SAVED',
+          result: 'FAILED'
+        },
+        operatorId: effectiveOperator,
+        stationId: 'STATION-08',
+        formId: work_id,
+        status: 'FAIL',
+        failureReason
+      });
 
       return res.status(200).json({
         success: true,
         matched: false,
         status: 'FAIL',
-        db: 'NOT SAVED',
+        db: 'SAVED',
         result: 'FAILED',
         meterData: {
           ...meterData,
@@ -295,7 +362,7 @@ const Stage08Controller = {
           uid
         },
         savedRecord: { uid, serialNo },
-        message: mismatchReason
+        message: failureReason
       });
     } catch (err) {
       return res.status(200).json({

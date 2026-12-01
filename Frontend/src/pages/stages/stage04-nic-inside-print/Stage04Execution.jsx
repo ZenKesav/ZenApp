@@ -1899,7 +1899,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
           <div className="col-md-3">
             <div className="card border-0 bg-primary-subtle p-3 rounded-3 shadow-2xs">
               <span className="text-muted small d-block">Reference AC Voltage</span>
-              <strong className="text-primary font-mono fs-4">230.00 V</strong>
+              <strong className="text-dark font-mono fs-4">230.00 V</strong>
               <small className="text-success fw-medium">Tolerance &plusmn; 0.1%</small>
             </div>
           </div>
@@ -1962,7 +1962,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                     <div className="row g-2 font-mono text-xs my-2 bg-light p-2 rounded border">
                       <div className="col-6">
                         <span className="text-muted d-block">Voltage (V):</span>
-                        <strong className="text-primary">{m.voltage} V</strong>
+                        <strong className="text-dark">{m.voltage} V</strong>
                       </div>
                       <div className="col-6">
                         <span className="text-muted d-block">Current (A):</span>
@@ -2078,7 +2078,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                     <span>&bull;</span>
                     <span><strong>Target:</strong> <span className="text-dark">{activeWorkForm.target_quantity || 100} Meters</span></span>
                     <span>&bull;</span>
-                    <span><strong>Assigned to:</strong> <span className="text-primary fw-semibold">{activeWorkForm.assigned_operator_name || user?.name || 'Operator'}</span></span>
+                    <span><strong>Assigned to:</strong> <span className="text-dark fw-semibold">{activeWorkForm.assigned_operator_name || user?.name || 'Operator'}</span></span>
                     <span>&bull;</span>
                     <span><strong>Assigned by:</strong> <span className="text-muted">{activeWorkForm.reassigned_by || activeWorkForm.assigned_by || 'Admin/Supervisor'}</span></span>
                   </div>
@@ -2167,7 +2167,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                   <hr className="my-0 text-muted opacity-25" />
                   <div className="d-flex justify-content-between align-items-center">
                     <span className="text-muted">Station ID:</span>
-                    <strong className="text-primary">{stationId}</strong>
+                    <strong className="text-dark">{stationId}</strong>
                   </div>
                   <hr className="my-0 text-muted opacity-25" />
                   <div className="d-flex justify-content-between align-items-center">
@@ -2262,7 +2262,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                     <span className="d-inline-flex align-items-center gap-1.5">
                       <i className="ti ti-id-badge text-danger fs-5"></i>
                       <strong className="text-dark">ACTIVE WORK ID:</strong>{' '}
-                      <span className="fw-bold" style={{ color: '#e05338' }}>{activeWorkForm.form_id}</span>
+                      <span className="fw-bold text-dark">{activeWorkForm.form_id}</span>
                     </span>
                     <span className="text-muted">|</span>
                     <span>
@@ -2944,7 +2944,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                             >
                               <div className="text-truncate me-1" title={c.imei}>
                                 <span className="text-secondary fw-semibold">IMEI: </span>
-                                <span className="fw-bold text-primary font-mono">{c.imei}</span>
+                                <span className="fw-bold text-dark font-mono">{c.imei}</span>
                               </div>
                               <div className="flex-shrink-0">
                                 <span className="text-secondary fw-semibold">Tech: </span>
@@ -3130,7 +3130,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
             {(c.nic_sr_no || c.nic_uuid) && (
               <div className="d-flex justify-content-between align-items-center py-1 border-bottom border-light-subtle">
                 <span className="text-secondary" style={{ fontSize: '11px' }}>nic_sr_no:</span>
-                <span className="fw-bold text-primary font-mono" style={{ fontSize: '11.5px' }}>
+                <span className="fw-bold text-dark font-mono" style={{ fontSize: '11.5px' }}>
                   {String(c.nic_sr_no || c.nic_uuid).replace(/^NIC-ZM-/i, '')}
                 </span>
               </div>
