@@ -264,7 +264,7 @@ export default function MasterBoxRangeConsole({
     if (!isFormValid) {
       showErrorAlert(
         'Missing Details',
-        'Please enter From Carton Box, To Carton Box, Master Box No, and Cartons Per Master Box.'
+        'Please enterFrom Meter, To Meter, Master Box No, and Cartons Per Master Box.'
       );
       return;
     }
@@ -316,7 +316,7 @@ export default function MasterBoxRangeConsole({
     const fromVal = newBoxFormData.fromCarton.trim();
     const toVal = newBoxFormData.toCarton.trim() || fromVal;
     if (!fromVal) {
-      showErrorAlert('Missing Carton Box', 'Please enter at least From Carton Box name.');
+      showErrorAlert('Missing Carton Box', 'Please enter at leastFrom Meter name.');
       return;
     }
 
@@ -626,11 +626,11 @@ export default function MasterBoxRangeConsole({
 
               <div class="range-grid">
                 <div class="range-col">
-                  <div class="col-title">From Carton Box</div>
+                  <div class="col-title">From Meter</div>
                   <div class="col-value">${box.fromCarton}</div>
                 </div>
                 <div class="range-col">
-                  <div class="col-title">To Carton Box</div>
+                  <div class="col-title">To Meter</div>
                   <div class="col-value">${box.toCarton}</div>
                 </div>
               </div>
@@ -714,10 +714,10 @@ export default function MasterBoxRangeConsole({
         <div className="card-body p-3.5">
           {/* Row 1: The 4 compact input boxes */}
           <div className="row g-3">
-            {/* From Carton Box */}
+            {/*From Meter */}
             <div className="col-12 col-sm-6 col-lg-3">
               <label className="form-label fw-semibold text-dark small mb-1">
-                <i className="ti ti-box me-1 text-primary"></i> From Carton Box
+                <i className="ti ti-box me-1 text-primary"></i>From Meter
               </label>
               <div className="input-group" style={{ maxWidth: '230px' }}>
                 <span className="input-group-text bg-light text-muted border-secondary-subtle">
@@ -733,10 +733,10 @@ export default function MasterBoxRangeConsole({
               </div>
             </div>
 
-            {/* To Carton Box */}
+            {/* To Meter */}
             <div className="col-12 col-sm-6 col-lg-3">
               <label className="form-label fw-semibold text-dark small mb-1">
-                <i className="ti ti-box me-1 text-primary"></i> To Carton Box
+                <i className="ti ti-box me-1 text-primary"></i> To Meter
               </label>
               <div className="input-group" style={{ maxWidth: '230px' }}>
                 <span className="input-group-text bg-light text-muted border-secondary-subtle">
@@ -810,17 +810,68 @@ export default function MasterBoxRangeConsole({
           <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-3 pt-2">
             {isTableCreated && generatedBoxes.length > 0 ? (
               <div className="d-flex align-items-center gap-2 flex-wrap">
-                <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-2.5 py-1.5 font-mono">
-                  <i className="ti ti-box me-1"></i>Total Cartons: <strong>{totalCartonsCount}</strong>
+                {/* Total Cartons */}
+                <span
+                  className="d-inline-flex align-items-center font-mono fw-semibold"
+                  style={{
+                    fontSize: '11.5px',
+                    padding: '3px 10px',
+                    borderRadius: '9999px',
+                    color: '#a32814',
+                    background: 'linear-gradient(180deg, #fff5f2 0%, #ffe3dc 100%)',
+                    border: '1px solid #f6a694',
+                    boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.9), 0 2px 5px rgba(242,101,34,0.16)'
+                  }}
+                >
+                  <span>Total Cartons: <strong>{totalCartonsCount}</strong></span>
                 </span>
-                <span className="badge bg-info-subtle text-info-emphasis border border-info-subtle px-2.5 py-1.5 font-mono">
-                  <i className="ti ti-packages me-1"></i>Master Boxes: <strong>{generatedBoxes.length}</strong>
+
+                {/* Master Boxes */}
+                <span
+                  className="d-inline-flex align-items-center font-mono fw-semibold"
+                  style={{
+                    fontSize: '11.5px',
+                    padding: '3px 10px',
+                    borderRadius: '9999px',
+                    color: '#0c5460',
+                    background: 'linear-gradient(180deg, #f0fbff 0%, #d4f1fa 100%)',
+                    border: '1px solid #7cd1e6',
+                    boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.9), 0 2px 5px rgba(14,165,233,0.16)'
+                  }}
+                >
+                  <span>Master Boxes: <strong>{generatedBoxes.length}</strong></span>
                 </span>
-                <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2.5 py-1.5 font-mono">
-                  <i className="ti ti-clock me-1"></i>Pending: <strong>{pendingCount}</strong>
+
+                {/* Pending */}
+                <span
+                  className="d-inline-flex align-items-center font-mono fw-semibold"
+                  style={{
+                    fontSize: '11.5px',
+                    padding: '3px 10px',
+                    borderRadius: '9999px',
+                    color: '#7a5200',
+                    background: 'linear-gradient(180deg, #fffbe8 0%, #ffefc2 100%)',
+                    border: '1px solid #f2c96b',
+                    boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.9), 0 2px 5px rgba(234,179,8,0.18)'
+                  }}
+                >
+                  <span>Pending: <strong>{pendingCount}</strong></span>
                 </span>
-                <span className="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1.5 font-mono">
-                  <i className="ti ti-check me-1"></i>Printed: <strong>{printedCount}</strong>
+
+                {/* Printed */}
+                <span
+                  className="d-inline-flex align-items-center font-mono fw-semibold"
+                  style={{
+                    fontSize: '11.5px',
+                    padding: '3px 10px',
+                    borderRadius: '9999px',
+                    color: '#0e5a2f',
+                    background: 'linear-gradient(180deg, #f0fdf5 0%, #ccf4dd 100%)',
+                    border: '1px solid #76d79f',
+                    boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.9), 0 2px 5px rgba(34,197,94,0.16)'
+                  }}
+                >
+                  <span>Printed: <strong>{printedCount}</strong></span>
                 </span>
               </div>
             ) : (
@@ -831,10 +882,12 @@ export default function MasterBoxRangeConsole({
             <div className="ms-auto">
               <button
                 type="button"
-                className={`btn ${isFormValid ? 'btn-primary' : 'btn-secondary'} px-4 fw-semibold shadow-xs d-inline-flex align-items-center gap-1.5`}
+                className={`btn ${isFormValid ? 'btn-primary' : 'btn-secondary'} rounded-pill px-4 fw-semibold d-inline-flex align-items-center justify-content-center gap-1.5`}
                 style={{
-                  height: '30px',
-                  minWidth: '110px',
+                  height: '38px',
+                  minWidth: '124px',
+                  borderRadius: '9999px',
+                  boxShadow: isFormValid ? '0 4px 12px rgba(242, 101, 34, 0.35)' : '0 2px 6px rgba(0, 0, 0, 0.12)',
                   opacity: isFormValid ? 1 : 0.6,
                   cursor: isFormValid ? 'pointer' : 'not-allowed'
                 }}
@@ -842,7 +895,7 @@ export default function MasterBoxRangeConsole({
                 disabled={!isFormValid}
                 title={
                   !isFormValid
-                    ? 'Enter From Carton Box, To Carton Box, Master Box No, and Cartons Per Master Box to enable Create'
+                    ? 'EnterFrom Meter, To Meter, Master Box No, and Cartons Per Master Box to enable Create'
                     : 'Create or update Master Shipper Packing Table'
                 }
               >
@@ -872,25 +925,6 @@ export default function MasterBoxRangeConsole({
             <div className="d-flex align-items-center gap-2 flex-wrap">
               {generatedBoxes.length > 0 && (
                 <>
-                  {/* Print Port Connection Status Badge */}
-                  {!printPortConnected ? (
-                    <span
-                      className="badge bg-danger-subtle text-danger border border-danger-subtle font-mono d-inline-flex align-items-center gap-1 px-2.5 py-1.5"
-                      title="Hardware Print Port is disconnected"
-                    >
-                      <i className="ti ti-plug-connected-x"></i>
-                      <span>Print Port: Disconnected</span>
-                    </span>
-                  ) : (
-                    <span
-                      className="badge bg-success-subtle text-success border border-success-subtle font-mono d-inline-flex align-items-center gap-1 px-2.5 py-1.5"
-                      title="Hardware Print Port is ready"
-                    >
-                      <i className="ti ti-plug-connected"></i>
-                      <span>Print Port: Ready</span>
-                    </span>
-                  )}
-
                   {/* Search Filter */}
                   <div className="input-group input-group-sm" style={{ width: '180px' }}>
                     <span className="input-group-text bg-light border-secondary-subtle">
@@ -921,8 +955,8 @@ export default function MasterBoxRangeConsole({
                   <button
                     type="button"
                     className={`btn btn-sm ${!printPortConnected
-                        ? 'btn-secondary opacity-50'
-                        : 'btn-primary'
+                      ? 'btn-secondary opacity-50'
+                      : 'btn-primary'
                       } d-inline-flex align-items-center gap-1.5 fw-semibold shadow-xs`}
                     onClick={handlePrintAll}
                     disabled={pendingCount === 0 || !printPortConnected}
@@ -958,7 +992,7 @@ export default function MasterBoxRangeConsole({
                       <i className="ti ti-box-model-2 fs-1 text-secondary opacity-50 d-block mb-2"></i>
                       <div className="fw-semibold text-dark">No Master Boxes Generated</div>
                       <small className="text-secondary">
-                        Enter From and To Carton Box numbers (e.g. ZEN001 to ZEN100) and click Create.
+                        Enter From and To Meter numbers (e.g. ZEN001 to ZEN100) and click Create.
                       </small>
                     </td>
                   </tr>
@@ -1071,7 +1105,7 @@ export default function MasterBoxRangeConsole({
                 <div className="row g-2">
                   <div className="col-6">
                     <span className="text-secondary small d-block" style={{ fontSize: '10.5px' }}>
-                      From Carton Box:
+                      From Meter:
                     </span>
                     <strong className="fs-6 font-mono text-dark d-block">
                       {activeLabelModalBox.fromCarton}
@@ -1079,7 +1113,7 @@ export default function MasterBoxRangeConsole({
                   </div>
                   <div className="col-6">
                     <span className="text-secondary small d-block" style={{ fontSize: '10.5px' }}>
-                      To Carton Box:
+                      To Meter:
                     </span>
                     <strong className="fs-6 font-mono text-dark d-block">
                       {activeLabelModalBox.toCarton}
@@ -1209,7 +1243,7 @@ export default function MasterBoxRangeConsole({
           <div>
             <div className="mb-3">
               <label className="form-label small fw-semibold text-dark mb-1">
-                From Carton Box
+                From Meter
               </label>
               <input
                 type="text"
@@ -1222,7 +1256,7 @@ export default function MasterBoxRangeConsole({
 
             <div className="mb-3">
               <label className="form-label small fw-semibold text-dark mb-1">
-                To Carton Box
+                To Meter
               </label>
               <input
                 type="text"
@@ -1298,7 +1332,7 @@ export default function MasterBoxRangeConsole({
         <div>
           <div className="mb-3">
             <label className="form-label small fw-semibold text-dark mb-1">
-              From Carton Box <span className="text-danger">*</span>
+              From Meter <span className="text-danger">*</span>
             </label>
             <input
               type="text"
@@ -1311,7 +1345,7 @@ export default function MasterBoxRangeConsole({
 
           <div className="mb-3">
             <label className="form-label small fw-semibold text-dark mb-1">
-              To Carton Box (optional)
+              To Meter (optional)
             </label>
             <input
               type="text"

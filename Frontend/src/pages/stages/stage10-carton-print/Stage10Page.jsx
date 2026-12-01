@@ -4,9 +4,19 @@ import { useStage10CartonPrint } from '../../../hooks/stages/useStage10CartonPri
 import { stageManagementService } from '../../../services/apiServices';
 import HardwarePortHeaderWidget from '../../../components/common/hardware/HardwarePortHeaderWidget';
 import HardwarePortModal from '../../../components/common/hardware/HardwarePortModal';
-import unifiedHardwarePortManager from '../../../services/common/unifiedHardwarePortManager';
+import CartonBoxRangeConsole from '../../../components/stages/stage10-carton-print/CartonBoxRangeConsole';
+import unifiedHardwarePortManager, { extractComKey } from '../../../services/common/unifiedHardwarePortManager';
+import webSerialService from '../../../services/common/webSerialService';
 import hardwarePortLockService from '../../../services/common/hardwarePortLockService';
 import { showErrorAlert } from '../../../utils/swal';
+
+const isAllowedPrintPort = (portValue) => {
+  if (!portValue) return false;
+  const comKey = extractComKey(portValue);
+  if (comKey === 'COM1') return false;
+  if (String(portValue).toLowerCase().includes('communications port')) return false;
+  return true;
+};
 
 export default function Stage10Page() {
   const auth = useAuth?.() || {};
@@ -22,27 +32,18 @@ export default function Stage10Page() {
   const [loadingForm, setLoadingForm] = useState(true);
   const [completedCount, setCompletedCount] = useState(0);
 
-  // Print Port State
-  const [printPortStatus, setPrintPortStatus] = useState(() => {
-    let wasConnected = false;
-    let manualDisconnect = false;
-    let lastPort = null;
-    try {
-      wasConnected = localStorage.getItem('zenmeter_print_was_connected') === 'true';
-      manualDisconnect = localStorage.getItem('zenmeter_print_manual_disconnect') === 'true';
-      lastPort = localStorage.getItem('zenmeter_print_last_port');
-    } catch (_) { }
-    return {
-      connected: wasConnected && !manualDisconnect,
-      port: lastPort || null,
-      friendlyName: lastPort || null,
-      checking: false
-    };
+  // Print Port State (Always start disconnected until physical COM port presence is verified)
+  const [printPortStatus, setPrintPortStatus] = useState({
+    connected: false,
+    port: null,
+    friendlyName: null,
+    checking: false
   });
 
   const [selectedPrintPort, setSelectedPrintPort] = useState(() => {
     try {
-      return localStorage.getItem('zenmeter_print_last_port') || '';
+      const saved = localStorage.getItem('zenmeter_print_last_port') || '';
+      return isAllowedPrintPort(saved) ? saved : '';
     } catch (_) {
       return '';
     }
@@ -105,7 +106,7 @@ export default function Stage10Page() {
     }
   }, [records]);
 
-  // Refresh port options from unified hardware manager
+  // Refresh port options from unified hardware manager (exclude built-in Communications Port COM1)
   const refreshHardwarePortOptions = useCallback(async () => {
     try {
       const list = await unifiedHardwarePortManager.getAvailablePorts(
@@ -114,18 +115,126 @@ export default function Stage10Page() {
         null,
         printPortStatus.connected ? printPortStatus.port : null
       );
-      setPrintPortOptions(list);
+      setPrintPortOptions((list || []).filter(p => isAllowedPrintPort(p.value)));
     } catch (_) { }
   }, [printPortStatus.connected, printPortStatus.port]);
 
   useEffect(() => {
     loadActiveWorkForm();
     refreshHardwarePortOptions();
-    const unsub = unifiedHardwarePortManager.setupHardwareListeners(() => {
-      refreshHardwarePortOptions();
-    });
-    return () => unsub?.();
+
+    let isMounted = true;
+    const restoreIfPhysicallyConnected = async () => {
+      try {
+        const lastPort = localStorage.getItem('zenmeter_print_last_port');
+        if (lastPort && !isAllowedPrintPort(lastPort)) {
+          localStorage.setItem('zenmeter_print_was_connected', 'false');
+          localStorage.removeItem('zenmeter_print_last_port');
+          return;
+        }
+        const restored = await unifiedHardwarePortManager.restorePortOnMount({
+          role: 'print',
+          stageId: 10,
+          stageName: 'Stage 10',
+          portType: 'Print Port',
+          config: printSerialConfig,
+          operatorId: currentOperatorId
+        });
+        if (isMounted && restored?.success && isAllowedPrintPort(restored.portName)) {
+          const cleanName = restored.portName;
+          setSelectedPrintPort(cleanName);
+          setPrintPortStatus({
+            connected: true,
+            port: cleanName,
+            friendlyName: cleanName,
+            checking: false
+          });
+        }
+      } catch (_) { }
+    };
+    restoreIfPhysicallyConnected();
+
+    return () => {
+      isMounted = false;
+    };
   }, [loadActiveWorkForm, refreshHardwarePortOptions]);
+
+  // Monitor physical USB cable removal & port hotplug events
+  useEffect(() => {
+    let isMounted = true;
+
+    const handlePhysicalDisconnect = async () => {
+      if (!isMounted) return;
+      try {
+        if (printPortStatus.port) {
+          hardwarePortLockService.releaseLock(printPortStatus.port);
+        }
+        await unifiedHardwarePortManager.disconnectPort({
+          role: 'print',
+          portName: printPortStatus.port,
+          stageId: 10
+        });
+      } catch (_) { }
+
+      if (!isMounted) return;
+      setPrintPortStatus({
+        connected: false,
+        port: null,
+        friendlyName: null,
+        checking: false
+      });
+      try {
+        localStorage.setItem('zenmeter_print_was_connected', 'false');
+      } catch (_) { }
+      refreshHardwarePortOptions();
+    };
+
+    const verifyPortStillPresent = async () => {
+      if (!printPortStatus.connected || !printPortStatus.port) return;
+
+      if (webSerialService.port) {
+        const stillUp = await webSerialService.checkPortStillConnected();
+        if (!stillUp) {
+          await handlePhysicalDisconnect();
+          return;
+        }
+      }
+
+      try {
+        const rawLivePorts = await unifiedHardwarePortManager.getAvailablePorts('print', 10, null, null);
+        const livePorts = (rawLivePorts || []).filter(p => isAllowedPrintPort(p.value));
+        const connKey = extractComKey(printPortStatus.port);
+        const stillPresent = isAllowedPrintPort(printPortStatus.port) && livePorts.some(p => {
+          const pKey = extractComKey(p.value);
+          return (connKey && pKey) ? pKey === connKey : p.value === printPortStatus.port;
+        });
+        if (!stillPresent) {
+          await handlePhysicalDisconnect();
+        }
+      } catch (_) { }
+    };
+
+    const unsubHardware = unifiedHardwarePortManager.setupHardwareListeners(() => {
+      refreshHardwarePortOptions();
+      verifyPortStillPresent();
+    });
+
+    const unsubDisconnect = unifiedHardwarePortManager.setupDisconnectWatcher('print', () => {
+      handlePhysicalDisconnect();
+    });
+
+    let pollTimer = null;
+    if (printPortStatus.connected) {
+      pollTimer = setInterval(verifyPortStillPresent, 2500);
+    }
+
+    return () => {
+      isMounted = false;
+      unsubHardware?.();
+      unsubDisconnect?.();
+      if (pollTimer) clearInterval(pollTimer);
+    };
+  }, [printPortStatus.connected, printPortStatus.port, refreshHardwarePortOptions]);
 
   // Keep selectedPrintPort in sync with available options
   useEffect(() => {
@@ -142,12 +251,32 @@ export default function Stage10Page() {
   // Direct connect handler from Settings modal
   const handleConnectPrintPort = async () => {
     if (printPortStatus.checking) return;
-    const targetPort = selectedPrintPort || (printPortOptions.find(o => !o.isTaken)?.value);
+
+    // Verify live physical ports right now before allowing connection (exclude COM1)
+    let livePorts = [];
+    try {
+      const rawLivePorts = await unifiedHardwarePortManager.getAvailablePorts('print', 10, null, null);
+      livePorts = (rawLivePorts || []).filter(p => isAllowedPrintPort(p.value));
+      setPrintPortOptions(livePorts);
+    } catch (_) {
+      livePorts = printPortOptions.filter(p => isAllowedPrintPort(p.value));
+    }
+
+    const availablePorts = livePorts.filter(o => !o.isTaken && isAllowedPrintPort(o.value));
+    const targetPort = selectedPrintPort && isAllowedPrintPort(selectedPrintPort) && availablePorts.some(o => o.value === selectedPrintPort)
+      ? selectedPrintPort
+      : availablePorts[0]?.value;
+
     if (!targetPort) {
+      setSelectedPrintPort('');
       if (!unifiedHardwarePortManager.isServerMachine()) {
         try {
           const paired = await unifiedHardwarePortManager.pairNewPort('print');
           if (paired) {
+            if (!isAllowedPrintPort(paired.friendlyName)) {
+              showErrorAlert('Port Not Allowed', 'Communications Port (COM1) cannot be used as a Print Port. Please select a USB Serial port.');
+              return;
+            }
             setSelectedPrintPort(paired.friendlyName);
             await refreshHardwarePortOptions();
           }
@@ -158,7 +287,7 @@ export default function Stage10Page() {
         }
         return;
       }
-      showErrorAlert('No Port Selected', 'Please select a COM port from the dropdown.');
+      showErrorAlert('COM Port Not Connected', 'No USB COM port is currently connected to your device. Please plug in the USB cable and try again.');
       return;
     }
 
@@ -229,6 +358,10 @@ export default function Stage10Page() {
     try {
       const paired = await unifiedHardwarePortManager.pairNewPort('print');
       if (paired) {
+        if (!isAllowedPrintPort(paired.friendlyName)) {
+          showErrorAlert('Port Not Allowed', 'Communications Port (COM1) cannot be used as a Print Port. Please select a USB Serial port.');
+          return;
+        }
         setSelectedPrintPort(paired.friendlyName);
         await refreshHardwarePortOptions();
       }
@@ -302,6 +435,14 @@ export default function Stage10Page() {
           </div>
         </div>
       </div>
+
+      {/* 2. Carton Box Range & Packing Console */}
+      <CartonBoxRangeConsole
+        activeWorkForm={activeWorkForm}
+        operatorDisplay={currentUser?.name ? `${currentUser.name} (${currentOperatorId})` : (currentUser?.employee_name || 'OPERATOR-10')}
+        printPortConnected={printPortStatus.connected}
+        onCompletedCountUpdate={setCompletedCount}
+      />
 
       {/* Modal Popup: Print Port COM Settings */}
       <HardwarePortModal

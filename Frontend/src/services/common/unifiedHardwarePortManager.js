@@ -292,7 +292,8 @@ class UnifiedHardwarePortManager {
     let portObj = null;
     if (this.isSupported()) {
       try {
-        const ports = await navigator.serial.getPorts();
+        const rawPorts = await navigator.serial.getPorts();
+        const ports = (rawPorts || []).filter(p => p && p.connected !== false);
         if (ports && ports.length > 0) {
           portObj = ports.find((p, idx) => {
             const info = p.getInfo?.() || {};
@@ -365,7 +366,7 @@ class UnifiedHardwarePortManager {
 
       const storageKey = role === 'laser'
         ? 'zenmeter_laser'
-        : (role === 'jig' ? 'zenmeter_jig' : 'zenmeter_optical');
+        : (role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical'));
       try {
         localStorage.setItem(`${storageKey}_was_connected`, 'true');
         localStorage.setItem(`${storageKey}_last_port`, cleanPortName);
@@ -438,7 +439,7 @@ class UnifiedHardwarePortManager {
         portType: portType || 'Optical Port'
       });
 
-      const storageKey = role === 'jig' ? 'zenmeter_jig' : 'zenmeter_optical';
+      const storageKey = role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical');
       try {
         localStorage.setItem(`${storageKey}_was_connected`, 'true');
         localStorage.setItem(`${storageKey}_last_port`, cleanPortName);
@@ -497,7 +498,7 @@ class UnifiedHardwarePortManager {
       }
 
       if (portName) hardwarePortLockService.releaseLock(portName);
-      const storageKey = role === 'jig' ? 'zenmeter_jig' : 'zenmeter_optical';
+      const storageKey = role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical');
       try {
         localStorage.setItem(`${storageKey}_was_connected`, 'false');
         localStorage.setItem(`${storageKey}_manual_disconnect`, 'true');
@@ -568,7 +569,7 @@ class UnifiedHardwarePortManager {
 
     const storageKey = role === 'laser'
       ? 'zenmeter_laser'
-      : (role === 'jig' ? 'zenmeter_jig' : 'zenmeter_optical');
+      : (role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical'));
 
     let wasConnected = false;
     let manualDisconnect = false;
@@ -669,11 +670,11 @@ class UnifiedHardwarePortManager {
         }
       }
 
-      // Check Jig / Optical service
-      if (targetRole === 'all' || targetRole === 'optical' || targetRole === 'jig') {
+      // Check Jig / Optical / Print service
+      if (targetRole === 'all' || targetRole === 'optical' || targetRole === 'jig' || targetRole === 'print') {
         if (webSerialService.port && (webSerialService.port === port || !await webSerialService.checkPortStillConnected?.())) {
           const pName = webSerialService.portName;
-          const roleToUse = targetRole === 'jig' ? 'jig' : 'optical';
+          const roleToUse = targetRole === 'jig' ? 'jig' : (targetRole === 'print' ? 'print' : 'optical');
           await this.disconnectPort({ role: roleToUse, portName: pName });
           if (callback) callback(roleToUse, pName);
         }

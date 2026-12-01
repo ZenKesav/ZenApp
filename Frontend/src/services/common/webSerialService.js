@@ -202,9 +202,10 @@ class WebSerialService {
   async checkPortStillConnected() {
     if (!this.port) return false;
     if (!this.hasNativeSerial()) return false;
+    if (this.port.connected === false) return false;
     try {
       const ports = await navigator.serial.getPorts();
-      return ports.some(p => p === this.port);
+      return ports.some(p => p === this.port && p.connected !== false);
     } catch (e) {
       return false;
     }
