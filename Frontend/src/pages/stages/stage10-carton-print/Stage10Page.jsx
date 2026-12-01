@@ -1,235 +1,326 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useAuth } from '../../../app/store';
 import { useStage10CartonPrint } from '../../../hooks/stages/useStage10CartonPrint';
-import CartonWeightScaleWidget from '../../../components/stages/stage10-carton-print/hardware/CartonWeightScaleWidget';
-import ZebraCartonPrintTrigger from '../../../components/stages/stage10-carton-print/hardware/ZebraCartonPrintTrigger';
-import CartonItemCounter from '../../../components/stages/stage10-carton-print/CartonItemCounter';
+import { stageManagementService } from '../../../services/apiServices';
+import HardwarePortHeaderWidget from '../../../components/common/hardware/HardwarePortHeaderWidget';
+import HardwarePortModal from '../../../components/common/hardware/HardwarePortModal';
+import unifiedHardwarePortManager from '../../../services/common/unifiedHardwarePortManager';
+import hardwarePortLockService from '../../../services/common/hardwarePortLockService';
+import { showErrorAlert } from '../../../utils/swal';
 
 export default function Stage10Page() {
+  const auth = useAuth?.() || {};
+  const currentUser = auth.user;
+  const currentOperatorId = currentUser?.employee_id || currentUser?.id || 'OPERATOR-10';
+
   const {
-    meterSerial,
-    setMeterSerial,
-    scaleWeight,
-    scaleConnected,
-    isWeighing,
-    printerOnline,
-    isPrinting,
-    cartonBarcode,
-    isPacked,
-    isWeightPass,
-    weightStatus,
-    records,
-    loadingRecords,
-    logs,
-    tareScale,
-    triggerWeighing,
-    triggerPrintAndPack,
-    resetStation,
-    fetchRecords
+    records = []
   } = useStage10CartonPrint();
 
-  const handleKeyPress = (e) => {
-    if (e.key === 'Enter') {
-      triggerWeighing(meterSerial);
+  // Active Work Order State
+  const [activeWorkForm, setActiveWorkForm] = useState(null);
+  const [loadingForm, setLoadingForm] = useState(true);
+  const [completedCount, setCompletedCount] = useState(0);
+
+  // Print Port State
+  const [printPortStatus, setPrintPortStatus] = useState(() => {
+    let wasConnected = false;
+    let manualDisconnect = false;
+    let lastPort = null;
+    try {
+      wasConnected = localStorage.getItem('zenmeter_print_was_connected') === 'true';
+      manualDisconnect = localStorage.getItem('zenmeter_print_manual_disconnect') === 'true';
+      lastPort = localStorage.getItem('zenmeter_print_last_port');
+    } catch (_) { }
+    return {
+      connected: wasConnected && !manualDisconnect,
+      port: lastPort || null,
+      friendlyName: lastPort || null,
+      checking: false
+    };
+  });
+
+  const [selectedPrintPort, setSelectedPrintPort] = useState(() => {
+    try {
+      return localStorage.getItem('zenmeter_print_last_port') || '';
+    } catch (_) {
+      return '';
+    }
+  });
+
+  const [printPortOptions, setPrintPortOptions] = useState([]);
+  const [showPortSettings, setShowPortSettings] = useState(false);
+  const [printSerialConfig, setPrintSerialConfig] = useState(() => {
+    try {
+      const saved = localStorage.getItem('zenmeter_print_serial_config');
+      if (saved) return JSON.parse(saved);
+    } catch (_) { }
+    return {
+      baudRate: '9600',
+      dataBits: '8',
+      parity: 'None',
+      stopBits: '1',
+      parityErrorChar: "63 ('?')"
+    };
+  });
+
+  // Load active assigned work form for Stage 10
+  const loadActiveWorkForm = useCallback(async () => {
+    try {
+      const res = await stageManagementService.getForms({ stage_number: 10 });
+      const forms = Array.isArray(res) ? res : (res?.forms || res?.data || []);
+
+      if (forms && forms.length > 0) {
+        const assigned = forms.find(f =>
+          Boolean(f.assigned_operator_id) &&
+          f.status !== 'DE-ACTIVE' &&
+          f.status !== 'COMPLETED'
+        ) || forms.find(f => f.status !== 'DE-ACTIVE' && f.status !== 'COMPLETED') || forms[0];
+
+        if (assigned) {
+          setActiveWorkForm(assigned);
+          setCompletedCount(assigned.completed_quantity || (records && records.length) || 0);
+          return;
+        }
+      }
+      // Graceful fallback matching Ribbon style
+      setActiveWorkForm({
+        form_id: 'WORK-STG10-001',
+        batch_no: 'BATCH-2026-01',
+        target_quantity: 500,
+        completed_quantity: (records && records.length) || 0
+      });
+      setCompletedCount((records && records.length) || 0);
+    } catch (err) {
+      console.warn('[Stage10] Error loading work forms:', err.message);
+      setActiveWorkForm({
+        form_id: 'WORK-STG10-001',
+        batch_no: 'BATCH-2026-01',
+        target_quantity: 500,
+        completed_quantity: (records && records.length) || 0
+      });
+      setCompletedCount((records && records.length) || 0);
+    } finally {
+      setLoadingForm(false);
+    }
+  }, [records]);
+
+  // Refresh port options from unified hardware manager
+  const refreshHardwarePortOptions = useCallback(async () => {
+    try {
+      const list = await unifiedHardwarePortManager.getAvailablePorts(
+        'print',
+        10,
+        null,
+        printPortStatus.connected ? printPortStatus.port : null
+      );
+      setPrintPortOptions(list);
+    } catch (_) { }
+  }, [printPortStatus.connected, printPortStatus.port]);
+
+  useEffect(() => {
+    loadActiveWorkForm();
+    refreshHardwarePortOptions();
+    const unsub = unifiedHardwarePortManager.setupHardwareListeners(() => {
+      refreshHardwarePortOptions();
+    });
+    return () => unsub?.();
+  }, [loadActiveWorkForm, refreshHardwarePortOptions]);
+
+  // Keep selectedPrintPort in sync with available options
+  useEffect(() => {
+    if (printPortStatus.connected) return;
+    const valid = printPortOptions.filter(o => !o.isTaken);
+    const currentMatches = valid.some(o => o.value === selectedPrintPort);
+    if (!currentMatches && valid.length > 0) {
+      setSelectedPrintPort(valid[0].value);
+    } else if (valid.length === 0 && !selectedPrintPort) {
+      setSelectedPrintPort('');
+    }
+  }, [printPortOptions, printPortStatus.connected, selectedPrintPort]);
+
+  // Direct connect handler from Settings modal
+  const handleConnectPrintPort = async () => {
+    if (printPortStatus.checking) return;
+    const targetPort = selectedPrintPort || (printPortOptions.find(o => !o.isTaken)?.value);
+    if (!targetPort) {
+      if (!unifiedHardwarePortManager.isServerMachine()) {
+        try {
+          const paired = await unifiedHardwarePortManager.pairNewPort('print');
+          if (paired) {
+            setSelectedPrintPort(paired.friendlyName);
+            await refreshHardwarePortOptions();
+          }
+        } catch (e) {
+          if (e.name !== 'NotFoundError') {
+            showErrorAlert('Port Pair Notice', e.message);
+          }
+        }
+        return;
+      }
+      showErrorAlert('No Port Selected', 'Please select a COM port from the dropdown.');
+      return;
+    }
+
+    setPrintPortStatus(prev => ({ ...prev, checking: true }));
+    try {
+      const res = await unifiedHardwarePortManager.connectPort({
+        role: 'print',
+        portName: targetPort,
+        stageId: 10,
+        stageName: 'Stage 10',
+        portType: 'Print Port',
+        config: printSerialConfig,
+        operatorId: currentOperatorId
+      });
+
+      const cleanName = res?.portName || targetPort;
+      setSelectedPrintPort(cleanName);
+      setPrintPortStatus({
+        connected: true,
+        port: cleanName,
+        friendlyName: cleanName,
+        checking: false
+      });
+
+      try {
+        localStorage.setItem('zenmeter_print_was_connected', 'true');
+        localStorage.setItem('zenmeter_print_last_port', cleanName);
+        localStorage.setItem('zenmeter_print_manual_disconnect', 'false');
+        localStorage.setItem('zenmeter_print_serial_config', JSON.stringify(printSerialConfig));
+      } catch (_) { }
+
+      setShowPortSettings(false);
+    } catch (err) {
+      setPrintPortStatus(prev => ({ ...prev, connected: false, checking: false }));
+      showErrorAlert('Print Port Connection Failed', err.message);
     }
   };
 
-  const handleExportCsv = () => {
-    let csv = "\uFEFFID,Carton Number,Meter Serial,Gross Weight,Print Status,Result,Timestamp\n";
-    records.forEach((r, idx) => {
-      csv += `${r.id || idx + 1},${r.carton_no},${r.meter_serial},${r.gross_weight},${r.print_status || 'PRINTED'},${r.status || 'PASS'},${r.time || 'N/A'}\n`;
+  // Disconnection handler
+  const handleDisconnectPrintPort = async () => {
+    setPrintPortStatus(prev => ({ ...prev, checking: true }));
+    try {
+      if (printPortStatus.port) {
+        hardwarePortLockService.releaseLock(printPortStatus.port);
+      }
+      await unifiedHardwarePortManager.disconnectPort({
+        role: 'print',
+        portName: printPortStatus.port,
+        stageId: 10
+      });
+    } catch (_) { }
+
+    setPrintPortStatus({
+      connected: false,
+      port: null,
+      friendlyName: null,
+      checking: false
     });
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Stage10_Carton_Packaging_${Date.now()}.csv`;
-    link.click();
+
+    try {
+      localStorage.setItem('zenmeter_print_was_connected', 'false');
+      localStorage.setItem('zenmeter_print_manual_disconnect', 'true');
+    } catch (_) { }
+  };
+
+  // Chrome Web Serial Device Picker
+  const handlePairNewPort = async () => {
+    try {
+      const paired = await unifiedHardwarePortManager.pairNewPort('print');
+      if (paired) {
+        setSelectedPrintPort(paired.friendlyName);
+        await refreshHardwarePortOptions();
+      }
+    } catch (e) {
+      if (e.name !== 'NotFoundError') {
+        showErrorAlert('Port Pair Notice', e.message);
+      }
+    }
   };
 
   return (
     <div className="container-fluid px-0 pb-4">
-      {/* Top Header Bar */}
-      <div className="row mb-4">
-        <div className="col-12">
-          <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 bg-white p-4 rounded-3 shadow-sm border">
+      {/* 1. Active Work Order Ribbon Banner with Print Port (Image 1 Style - Print Port) */}
+      <div className="card shadow-2xs border-0 mb-4 bg-white">
+        <div className="card-body py-2.5 px-3.5">
+          <div className="d-flex align-items-center justify-content-between flex-wrap gap-3">
+            {/* Left: Active Work Info */}
             <div>
-              <div className="d-flex align-items-center gap-2 mb-1 flex-wrap">
-                <h1 className="fs-3 mb-0 fw-bold text-dark d-flex align-items-center gap-2">
-                  <i className="ti ti-printer text-primary"></i>
-                  <span>Stage 10: Individual Meter Carton Print &amp; Weight Verification</span>
-                </h1>
-                <span className="badge bg-primary text-white font-mono px-2.5 py-1 fs-6 shadow-2xs">
-                  Stage 10
-                </span>
-                <span className="badge bg-success text-white px-3 py-1.5 font-mono text-xs d-inline-flex align-items-center gap-1 shadow-2xs">
-                  <i className="ti ti-circle-check fs-6"></i> Station Active (Station-10)
-                </span>
-                {isPacked && (
-                  <span className="badge bg-success text-white px-3 py-1 font-mono shadow-2xs">
-                    <i className="ti ti-package me-1"></i>CARTON PACKED
+              {!activeWorkForm ? (
+                <div className="text-secondary small fst-italic d-flex align-items-center gap-1.5 py-1">
+                  <i className="ti ti-info-circle text-warning fs-5"></i>
+                  <span>No Work ID currently assigned to Stage #10. Assign a Work ID in Stage Management to start production.</span>
+                </div>
+              ) : (
+                <div className="small font-mono text-secondary d-flex align-items-center flex-wrap">
+                  <span className="d-inline-flex align-items-center gap-1.5">
+                    <i className="ti ti-id-badge text-primary fs-5"></i>
+                    <strong className="text-dark me-1">ACTIVE WORK ID:</strong>
+                    <span className="text-primary fw-bold">{activeWorkForm.form_id || 'WORK-STG10-001'}</span>
                   </span>
-                )}
-              </div>
-              <p className="text-secondary mb-0 small">
-                Packaging line &bull; RS-232 digital scale gross weight verification (485g &plusmn; 15g) and automated Zebra thermal barcode label printing.
-              </p>
-            </div>
-
-            <div className="d-flex align-items-center gap-2 flex-wrap">
-              <button
-                className="btn btn-outline-secondary btn-sm font-sans fw-semibold shadow-2xs"
-                onClick={handleExportCsv}
-              >
-                <i className="ti ti-file-spreadsheet me-1 text-success"></i> Export CSV
-              </button>
-              <button
-                className="btn btn-light border btn-sm font-sans fw-semibold"
-                onClick={resetStation}
-              >
-                <i className="ti ti-refresh me-1"></i> Next Carton
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Barcode Scanner Input */}
-      <div className="card shadow-sm border-0 bg-white mb-4">
-        <div className="card-header bg-white border-bottom py-2">
-          <span className="fw-bold text-dark">
-            <i className="ti ti-scan text-primary me-1"></i> Scan Meter Barcode into Carton
-          </span>
-        </div>
-        <div className="card-body p-3">
-          <div className="input-group">
-            <span className="input-group-text bg-light"><i className="ti ti-barcode"></i></span>
-            <input
-              type="text"
-              className="form-control font-monospace fw-bold text-primary"
-              placeholder="Scan Meter Serial Number (e.g. ZM-MTR-2026-9001)..."
-              value={meterSerial}
-              onChange={(e) => setMeterSerial(e.target.value)}
-              onKeyDown={handleKeyPress}
-              disabled={isPrinting}
-              autoFocus
-            />
-            <button
-              type="button"
-              className="btn btn-outline-primary fw-bold"
-              onClick={() => triggerWeighing(meterSerial)}
-              disabled={!meterSerial.trim() || isWeighing}
-            >
-              <i className="ti ti-scale me-1"></i> Sample Weight
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Hardware Telemetry & Printing Widgets */}
-      <div className="row g-3 mb-4">
-        <div className="col-lg-6">
-          <CartonWeightScaleWidget
-            weight={scaleWeight}
-            isPass={isWeightPass}
-            status={weightStatus}
-            onTare={tareScale}
-            isWeighing={isWeighing}
-            connected={scaleConnected}
-          />
-        </div>
-        <div className="col-lg-6">
-          <ZebraCartonPrintTrigger
-            onPrint={triggerPrintAndPack}
-            isPrinting={isPrinting}
-            printerOnline={printerOnline}
-            disabled={!meterSerial.trim() || !isWeightPass}
-            cartonBarcode={cartonBarcode}
-          />
-        </div>
-      </div>
-
-      {/* Checklist & Console Logs */}
-      <div className="row g-3 mb-4">
-        <div className="col-lg-5">
-          <CartonItemCounter meterSerial={meterSerial} />
-        </div>
-        <div className="col-lg-7">
-          <div className="card bg-dark text-white border-secondary font-mono shadow-sm h-100">
-            <div className="card-header bg-black py-2 px-3 border-secondary d-flex align-items-center justify-content-between">
-              <span className="small text-secondary fw-bold">
-                <i className="ti ti-terminal me-2 text-info"></i>Station 10 Packaging Console Logs
-              </span>
-              <span className="badge bg-secondary text-white text-xs">Scale &bull; Zebra Synced</span>
-            </div>
-            <div className="card-body p-3 overflow-auto" style={{ maxHeight: '180px', fontSize: '0.785rem' }}>
-              {logs.map((lg) => (
-                <div key={lg.id} className="py-0.5 text-light opacity-90">
-                  <span className="text-muted me-2">[{lg.time}]</span>
-                  <span className={lg.type === 'success' ? 'text-success' : lg.type === 'error' ? 'text-danger' : 'text-light'}>
-                    {lg.text}
+                  <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
+                  <span>
+                    <strong className="me-1">Batch:</strong>
+                    <span className="text-dark fw-bold">{activeWorkForm.batch_no || 'BATCH-2026-01'}</span>
+                  </span>
+                  {activeWorkForm.month_year && (
+                    <>
+                      <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
+                      <span>
+                        <strong className="me-1">Date:</strong>
+                        <span className="text-dark fw-bold">{activeWorkForm.month_year}</span>
+                      </span>
+                    </>
+                  )}
+                  <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
+                  <span>
+                    <strong className="me-1">Target:</strong>
+                    <span className="text-dark fw-bold">{activeWorkForm.target_quantity || 500}</span>
+                  </span>
+                  <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
+                  <span>
+                    <strong className="me-1">Completed:</strong>
+                    <span className="text-success fw-bold">{completedCount}</span>
                   </span>
                 </div>
-              ))}
+              )}
             </div>
+
+            {/* Right: Print Port Widget Card (Image 1 Style - Print Port) */}
+            <HardwarePortHeaderWidget
+              icon="ti-printer"
+              title="Print Port"
+              connected={printPortStatus.connected}
+              checking={printPortStatus.checking}
+              portName={printPortStatus.friendlyName || selectedPrintPort}
+              onOpenSettings={() => {
+                setShowPortSettings(true);
+                refreshHardwarePortOptions();
+              }}
+            />
           </div>
         </div>
       </div>
 
-      {/* Packed Cartons Table */}
-      <div className="card shadow-sm border-0 bg-white">
-        <div className="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
-          <div>
-            <h6 className="fw-bold mb-0 text-dark">
-              <i className="ti ti-history me-1 text-primary"></i> Stage 10 Packed Cartons History
-            </h6>
-            <small className="text-secondary">Recent individual cartons packaged and printed in current shift</small>
-          </div>
-          <button
-            type="button"
-            className="btn btn-outline-secondary btn-sm"
-            onClick={fetchRecords}
-            disabled={loadingRecords}
-          >
-            <i className={`ti ti-refresh me-1 ${loadingRecords ? 'ti-spin' : ''}`}></i> Refresh
-          </button>
-        </div>
-        <div className="table-responsive">
-          <table className="table table-hover table-striped align-middle mb-0 text-nowrap">
-            <thead className="table-light">
-              <tr>
-                <th scope="col" style={{ width: '50px' }}>#</th>
-                <th scope="col">Carton Barcode</th>
-                <th scope="col">Meter Serial Number</th>
-                <th scope="col">Gross Weight</th>
-                <th scope="col">Thermal Label</th>
-                <th scope="col">Status</th>
-                <th scope="col">Timestamp</th>
-              </tr>
-            </thead>
-            <tbody className="font-mono text-xs">
-              {records.map((r, idx) => (
-                <tr key={idx}>
-                  <td>#{r.id || idx + 1}</td>
-                  <td className="fw-bold text-primary">{r.carton_no}</td>
-                  <td className="fw-bold text-dark">{r.meter_serial}</td>
-                  <td>{r.gross_weight}</td>
-                  <td>
-                    <span className="badge bg-info-subtle text-info border border-info">
-                      {r.print_status || 'PRINTED'}
-                    </span>
-                  </td>
-                  <td>
-                    <span className="badge bg-success text-white">
-                      {r.status || 'PASS'}
-                    </span>
-                  </td>
-                  <td className="text-muted">{r.time || '10:30 AM'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {/* Modal Popup: Print Port COM Settings */}
+      <HardwarePortModal
+        isOpen={showPortSettings}
+        onClose={() => setShowPortSettings(false)}
+        title="Print Port"
+        connected={printPortStatus.connected}
+        checking={printPortStatus.checking}
+        portOptions={printPortOptions}
+        selectedPort={selectedPrintPort}
+        onSelectPort={(val) => {
+          setSelectedPrintPort(val);
+        }}
+        onPairNewPort={handlePairNewPort}
+        onConnect={handleConnectPrintPort}
+        onDisconnect={handleDisconnectPrintPort}
+        config={printSerialConfig}
+        onChangeConfig={(newCfg) => setPrintSerialConfig(newCfg)}
+      />
     </div>
   );
 }

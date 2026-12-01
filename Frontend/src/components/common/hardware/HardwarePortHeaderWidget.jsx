@@ -15,20 +15,20 @@ export default function HardwarePortHeaderWidget({
   const comMatch = portName ? portName.match(/COM\d+/i) : null;
   const shortCom = comMatch ? comMatch[0].toUpperCase() : '';
   const statusDisplay = connected
-    ? (shortCom ? `Connected (${shortCom})` : 'Connected')
+    ? (portName || (shortCom ? `Connected (${shortCom})` : 'Connected'))
     : checking
       ? 'Connecting...'
       : 'Disconnected';
 
   return (
     <div
-      className="p-2 px-2.5 rounded-3 bg-white shadow-2xs d-flex align-items-center justify-content-between"
-      style={{ gap: '10px' }}
+      className="p-1.5 px-2.5 rounded-3 bg-white shadow-2xs d-flex align-items-center justify-content-between"
+      style={{ gap: '12px', minWidth: '220px' }}
     >
       <div className="d-flex align-items-center" style={{ gap: '10px', minWidth: 0 }}>
         <div
           className="rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 bg-light text-secondary border border-secondary-subtle"
-          style={{ width: '38px', height: '38px' }}
+          style={{ width: '36px', height: '36px' }}
         >
           <i
             className={`ti ${

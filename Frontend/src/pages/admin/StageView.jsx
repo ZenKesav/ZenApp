@@ -241,6 +241,8 @@ export default function StageView() {
   const isStage4 = Boolean(stage && Number(stage.stage_number) === 4);
   const isStage8 = Boolean(stage && Number(stage.stage_number) === 8);
   const isStage9 = Boolean(stage && Number(stage.stage_number) === 9);
+  const isStage10 = Boolean(stage && Number(stage.stage_number) === 10);
+  const isStage11 = Boolean(stage && Number(stage.stage_number) === 11);
   const isBodyPrintStage =
     stage &&
     ((stage.stage_name && (stage.stage_name.toLowerCase().includes('body print') || stage.stage_name.toLowerCase().includes('inside print'))) ||
@@ -387,7 +389,7 @@ export default function StageView() {
             propertyOf: `' ${newVariableTexts[0]?.text || 'Sample Meter'} '`,
             loaNo: 'LOA-2026/089',
             pulseConstant: '3200 imp/kWh',
-            mfgDate: isStage4 || isStage8 ? '' : (newMonthYear.trim() || ''),
+            mfgDate: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (newMonthYear.trim() || ''),
             manufacturer: 'Zenmeter Solutions Pvt Ltd., Bangalore, India',
             bisText: 'For details of BIS certification please visit www.bis.gov.in'
           }
@@ -402,7 +404,7 @@ export default function StageView() {
         stage_name: stage.stage_name,
         form_title: newFormTitle.trim(),
         batch_no: newBatchNo.trim(),
-        month_year: isStage4 || isStage8 ? '' : (newMonthYear.trim() || ''),
+        month_year: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (newMonthYear.trim() || ''),
         target_quantity: Number(newTargetQty) || 100,
         description: newDescription.trim(),
         print_config: finalPrintConfigPayload,
@@ -545,7 +547,7 @@ export default function StageView() {
             qrValue: editQrCodes[0]?.value || '',
             qrPos: editQrCodes[0] ? { leftPercent: editQrCodes[0].leftPercent, topPercent: editQrCodes[0].topPercent } : null,
             customLogoText: editVariableTexts[0]?.text || '',
-            mfgDate: isStage4 || isStage8 ? '' : (editMonthYear.trim() || '')
+            mfgDate: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (editMonthYear.trim() || '')
           }
         : editingForm.print_config;
       const finalPrintConfig = isStage8
@@ -556,7 +558,7 @@ export default function StageView() {
       const res = await stageManagementService.updateForm(targetId, {
         form_title: editFormTitle.trim(),
         batch_no: editBatchNo.trim(),
-        month_year: isStage4 || isStage8 ? '' : (editMonthYear.trim() || ''),
+        month_year: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (editMonthYear.trim() || ''),
         target_quantity: Number(editTargetQty) || 100,
         description: editFormDescription.trim(),
         print_config: finalPrintConfig,
@@ -863,7 +865,7 @@ export default function StageView() {
                       </td>
                       <td>
                         <div className="small fw-semibold text-dark font-mono">{form.batch_no || 'BATCH-2026-01'}</div>
-                        {!isStage8 && form.month_year && (
+                        {!isStage8 && !isStage10 && !isStage11 && form.month_year && (
                           <div className="text-secondary font-mono" style={{ fontSize: '11px' }}>
                             <i className="ti ti-calendar me-1 text-primary"></i>{form.month_year}
                           </div>
@@ -1116,7 +1118,7 @@ export default function StageView() {
                           </div>
                         </div>
 
-                        {!isStage4 && !isStage8 && (
+                        {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
                           <div className="row g-2 mb-2">
                             <div className="col-md-5">
                               <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Month and Year</label>
@@ -1212,7 +1214,7 @@ export default function StageView() {
                         }
                       />
                     )}
-                    {!isStage4 && !isStage8 && (
+                    {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
                       <div className="row g-2 mb-3">
                         <div className="col-6">
                           <label className="form-label fw-semibold text-dark small text-nowrap">Month and Year</label>
@@ -1330,7 +1332,7 @@ export default function StageView() {
                           </div>
                         </div>
 
-                        {!isStage4 && !isStage8 && (
+                        {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
                           <div className="row g-2 mb-2">
                             <div className="col-md-5">
                               <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Month and Year</label>
@@ -1427,7 +1429,7 @@ export default function StageView() {
                         }
                       />
                     )}
-                    {!isStage4 && !isStage8 && (
+                    {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
                       <div className="row g-2 mb-3">
                         <div className="col-6">
                           <label className="form-label fw-semibold text-dark small text-nowrap">Month and Year</label>
@@ -1500,7 +1502,7 @@ export default function StageView() {
                       <span className="text-muted small d-block mb-1">Batch & Target:</span>
                       <span className="text-dark fs-6 fw-semibold">{viewingForm.batch_no || '-'}</span>
                       <span className="text-secondary fs-6 ms-2">{viewingForm.target_quantity || 0} Meters</span>
-                      {!isStage8 && viewingForm.month_year && (
+                      {!isStage8 && !isStage10 && !isStage11 && viewingForm.month_year && (
                         <div className="text-muted mt-1" style={{ fontSize: '11.5px' }}>
                           <i className="ti ti-calendar me-1 text-primary"></i>Mfg Date: {viewingForm.month_year}
                         </div>

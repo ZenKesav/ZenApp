@@ -107,6 +107,9 @@ export default function StageManagement() {
 
   // Check if active viewing stage is Meter Box Body Print or NIC Card Inside Print
   const isStage4 = Boolean(viewingStage && Number(viewingStage.stage_number) === 4);
+  const isStage8 = Boolean(viewingStage && Number(viewingStage.stage_number) === 8);
+  const isStage10 = Boolean(viewingStage && Number(viewingStage.stage_number) === 10);
+  const isStage11 = Boolean(viewingStage && Number(viewingStage.stage_number) === 11);
   const isBodyPrintStage = viewingStage && (
     (viewingStage.stage_name && (viewingStage.stage_name.toLowerCase().includes('body print') || viewingStage.stage_name.toLowerCase().includes('inside print'))) ||
     Number(viewingStage.stage_number) === 4 ||
@@ -401,7 +404,7 @@ export default function StageManagement() {
         propertyOf: '',
         loaNo: '',
         pulseConstant: '',
-        mfgDate: '',
+        mfgDate: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (newMonthYear.trim() || ''),
         manufacturer: '',
         bisText: ''
       } : null;
@@ -412,6 +415,7 @@ export default function StageManagement() {
         stage_name: viewingStage.stage_name,
         form_title: newFormTitle.trim(),
         batch_no: newBatchNo.trim(),
+        month_year: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (newMonthYear.trim() || ''),
         target_quantity: Number(newTargetQty) || 100,
         description: newDescription.trim(),
         print_config: printConfigPayload,
@@ -1379,7 +1383,7 @@ export default function StageManagement() {
                       </div>
 
                       {/* Month and Year */}
-                      {!isStage4 && (
+                      {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
                         <div className="col-md-6 col-12">
                           <label className="form-label fw-semibold text-dark small mb-1.5 d-block text-nowrap">
                             Month and Year
@@ -1475,7 +1479,7 @@ export default function StageManagement() {
                   </div>
                 </div>
 
-                {!isStage4 && (
+                {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
                   <div className="row g-2 mb-3">
                     <div className="col-md-6">
                       <label className="form-label fw-semibold text-dark small text-nowrap">Month and Year</label>
@@ -1635,7 +1639,7 @@ export default function StageManagement() {
                       </div>
 
                       {/* Month and Year */}
-                      {!isStage4 && (
+                      {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
                         <div className="col-md-6 col-12">
                           <label className="form-label fw-semibold text-dark small mb-1.5 d-block text-nowrap">
                             Month and Year
@@ -1730,7 +1734,7 @@ export default function StageManagement() {
                   </div>
                 </div>
 
-                {!isStage4 && (
+                {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
                   <div className="row g-2 mb-3">
                     <div className="col-md-6">
                       <label className="form-label fw-semibold text-dark small text-nowrap">Month and Year</label>

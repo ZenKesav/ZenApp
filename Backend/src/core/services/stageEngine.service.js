@@ -45,9 +45,10 @@ const StageEngineService = {
                              options.bypass_interlock;
       if (isInitialOrDev) {
         try {
+          const batch = options.batch_no || 'BATCH-2026-02';
           await query.run(
-            `INSERT INTO meters (meter_no, current_stage, status, created_at, updated_at) VALUES (?, ?, 'IN_PRODUCTION', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-            [meterNo, numStageId]
+            `INSERT INTO meters (meter_no, serial_no, batch_no, current_stage, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'IN_PRODUCTION', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+            [meterNo, meterNo, batch, numStageId]
           );
           meter = await query.get(`SELECT * FROM meters WHERE meter_no = ?`, [meterNo]);
         } catch (_) { }
@@ -94,9 +95,10 @@ const StageEngineService = {
     // Ensure meter exists in meters table
     let meter = await query.get(`SELECT * FROM meters WHERE meter_no = ?`, [meterNo]);
     if (!meter) {
+      const batch = options.batch_no || 'BATCH-2026-02';
       await query.run(
-        `INSERT INTO meters (meter_no, current_stage, status, created_at, updated_at) VALUES (?, 1, 'IN_PRODUCTION', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-        [meterNo]
+        `INSERT INTO meters (meter_no, serial_no, batch_no, current_stage, status, created_at, updated_at) VALUES (?, ?, ?, 1, 'IN_PRODUCTION', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        [meterNo, meterNo, batch]
       );
       meter = await query.get(`SELECT * FROM meters WHERE meter_no = ?`, [meterNo]);
     }
