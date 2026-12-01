@@ -580,6 +580,32 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
       setJigPortOptions(jList);
       const lList = await unifiedHardwarePortManager.getAvailablePorts('laser', 4, usbConnected ? selectedPort : null, laserConnected ? selectedLaserPort : null);
       setLaserPortOptions(lList);
+
+      // Real-time check if physically connected USB COM cable was pulled out from PC
+      if (usbConnected && selectedPort) {
+        const cleanUsb = extractPortIdentifier(selectedPort);
+        const exists = jList.some(p => extractPortIdentifier(p.value) === cleanUsb && !p.isReadOnly);
+        if (!exists) {
+          console.warn('[Stage4] NIC Receive Port physically removed (Device Manager port vanished). Auto-disconnecting.');
+          setUsbConnected(false);
+          setUsbDeviceName('');
+          setTestState('IDLE');
+          hardwarePortLockService.releaseLock(selectedPort);
+          unifiedHardwarePortManager.disconnectPort({ role: 'jig', portName: selectedPort }).catch(() => { });
+        }
+      }
+
+      if (laserConnected && selectedLaserPort) {
+        const cleanLaser = extractPortIdentifier(selectedLaserPort);
+        const exists = lList.some(p => extractPortIdentifier(p.value) === cleanLaser && !p.isReadOnly);
+        if (!exists) {
+          console.warn('[Stage4] Laser Port physically removed (Device Manager port vanished). Auto-disconnecting.');
+          setLaserConnected(false);
+          setLaserDeviceName('');
+          hardwarePortLockService.releaseLock(selectedLaserPort);
+          unifiedHardwarePortManager.disconnectPort({ role: 'laser', portName: selectedLaserPort }).catch(() => { });
+        }
+      }
     } catch (_) { }
   };
 
@@ -588,7 +614,15 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     const unsub = unifiedHardwarePortManager.setupHardwareListeners(() => {
       refreshHardwarePortOptions();
     });
-    return () => unsub();
+    // Active periodic polling every 2 seconds to instantly detect when USB is unplugged from Windows Device Manager
+    const pollTimer = setInterval(() => {
+      refreshHardwarePortOptions();
+    }, 2000);
+
+    return () => {
+      unsub();
+      clearInterval(pollTimer);
+    };
   }, [usbConnected, selectedPort, laserConnected, selectedLaserPort, activePortLocks]);
 
   // Auto-restore previously connected hardware ports on mount / page reload
@@ -694,19 +728,39 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     setJigLogs(prev => [...prev, logText]);
   };
 
-  // Generator for 8-channel realistic simulated demo telemetry
-  const generateDemoTelemetry = (customCycleId) => {
+  // Generator for 8-channel realistic simulated demo telemetry with auto-numbering
+  const generateDemoTelemetry = (customCycleId, dynamicBaseImei = null, dynamicBaseNic = null) => {
     const cId = customCycleId || Math.floor(100 + Math.random() * 900);
     const now = new Date();
     const uuid = `DEMO-CYC-${cId}`;
     const timestampStr = `${pad(now.getDate())}-${pad(now.getMonth() + 1)}-${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}.${pad(now.getMilliseconds(), 3)}`;
 
-    // Generate 8 realistic channels with valid NIC data matching domain IMEI sequence (863906069415294 - 863906069415301)
-    const baseImei = 863906069415293;
+    let baseNum;
+    if (dynamicBaseImei) {
+      baseNum = BigInt(dynamicBaseImei);
+    } else {
+      const stored = localStorage.getItem('zenmeter_stage04_demo_base_imei');
+      baseNum = stored ? BigInt(stored) : BigInt('863906069415309');
+    }
+
+    let baseNic;
+    if (dynamicBaseNic !== null && dynamicBaseNic !== undefined) {
+      baseNic = parseInt(dynamicBaseNic, 10);
+    } else {
+      const storedNic = localStorage.getItem('zenmeter_stage04_demo_base_nic');
+      baseNic = storedNic ? parseInt(storedNic, 10) : 123434;
+    }
+
+    // Auto-advance local fallback counters by 8 for next demo runs
+    localStorage.setItem('zenmeter_stage04_demo_base_imei', (baseNum + 8n).toString());
+    localStorage.setItem('zenmeter_stage04_demo_base_nic', (baseNic + 8).toString());
+
+    // Generate 8 realistic channels with sequential unique numeric IMEI & AII-formatted NIC SR numbers
     const sigLevels = ['-65dBm', '-62dBm', '-68dBm', '-63dBm', '-60dBm', '-66dBm', '-64dBm', '-67dBm'];
     const channels = Array.from({ length: 8 }, (_, idx) => {
       const chNo = idx + 1;
-      const imei = String(baseImei + chNo);
+      const imei = (baseNum + BigInt(chNo)).toString();
+      const nicSrNo = `AII${String(baseNic + chNo).padStart(9, '0')}`;
       return {
         ch: chNo,
         st: 'PASS',
@@ -714,10 +768,10 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
         hwv: 'v1.2',
         fwv: 'v2.0',
         sig: sigLevels[idx] || '-65dBm',
-        nic_sr_no: imei,
-        nic_uuid: imei,
+        nic_sr_no: nicSrNo,
+        nic_uuid: nicSrNo,
         comms_technology: '12',
-        isSavedToDb: true
+        isSavedToDb: false
       };
     });
 
@@ -727,8 +781,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
       `[${timestampStr}] [TX] - START`,
       `[${timestampStr}] [RX] - ACK (JIG READY)`,
       `[${timestampStr}] [TX] - GET_DATA`,
-      `[${timestampStr}] [RX] - 8-Channel Telemetry Packets Received.`,
-      `[${timestampStr}] [DB] - 8 Valid Channel Records Synced with DB. Cycle: ${uuid} (#${cId}).`
+      `[${timestampStr}] [RX] - 8-Channel Telemetry Packets Received (NIC: ${channels[0].nic_sr_no}..${channels[7].nic_sr_no} | IMEI: ${channels[0].imei}..${channels[7].imei}).`,
+      `[${timestampStr}] [DB] - Validating against DB records. Cycle: ${uuid} (#${cId}).`
     ];
 
     return {
@@ -762,66 +816,163 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     }
   }, [isDemoMode]);
 
-  // Laser / Thermal Printer JSON Payload Modal State & API Dispatch Handler
-  const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
-  const [isSendingPrintApi, setIsSendingPrintApi] = useState(false);
-  const [printApiResponse, setPrintApiResponse] = useState(null);
+  // Laser Port Receiving Mode State & Handler for 8-Channel queries (ch1_imei, ch1_nic_sr_no, etc.)
+  const [isLaserReceivingMode, setIsLaserReceivingMode] = useState(false);
+  const laserUnsubRef = useRef(null);
 
-  const handleOpenPrintModal = () => {
-    setPrintApiResponse(null);
-    setIsPrintModalOpen(true);
-  };
+  const handleStartLaserPrintSession = async () => {
+    if (!laserConnected) {
+      showWarningAlert('Laser Port Disconnected', 'Please connect the Laser Port first to enable Laser Receiving Mode.');
+      return;
+    }
+    if (!jigData || !jigData.ch || jigData.ch.length === 0) {
+      showWarningAlert('No Test Data', 'Run a Jig test first before enabling Laser Print mode.');
+      return;
+    }
 
-  const handleSendPrintApi = async () => {
-    setIsSendingPrintApi(true);
-    setPrintApiResponse(null);
+    // 1. Immediately open the Serial Communication Log Console
+    setShowLogsConsole(true);
+    setIsLaserReceivingMode(true);
 
-    const validChannels = activeChannels.filter(c => c.imei && (c.st === 'PASS' || c.st === 'CON'));
-    const payload = {
-      meter_no: 'NIC_JIG_STAGE_4',
-      stage_id: 4,
-      cycle_id: cycleId || 101,
-      cycle_uuid: cycleUuid || 'DEMO-CYC-101',
-      operator_id: user?.employee_id || 'ZMRD004',
-      channels: validChannels.map((c, idx) => ({
-        s_no: idx + 1,
-        imei_no: String(c.imei || '').trim(),
-        comms_technology: String(c.comms_technology || '12')
-      }))
-    };
+    const armedTime = new Date().toLocaleTimeString();
+    appendLog(`[${armedTime}] [LASER ARMED] Laser Port (${selectedLaserPort || 'COM'}) Receiving Mode ON.`);
+    appendLog(`[${armedTime}] [LASER LISTENING] Waiting for Laser queries: ch1_imei, ch1_nic_sr_no ... ch8_imei, ch8_nic_sr_no`);
+
+    // Clean channels data for the laser session
+    const channelsPayload = activeChannels.map(c => {
+      const imeiStr = c.imei ? String(c.imei).trim() : '';
+      const rawNic = String(c.nic_sr_no || c.nic_uuid || '').replace(/^NIC-ZM-/i, '').trim();
+      return {
+        ch: Number(c.ch),
+        channel: Number(c.ch),
+        s_no: Number(c.ch),
+        imei: imeiStr,
+        nic_sr_no: rawNic,
+        nic_uuid: rawNic,
+        st: c.st || 'PASS'
+      };
+    });
 
     try {
-      let res;
-      if (isDemoMode) {
-        await new Promise(r => setTimeout(r, 600));
-        res = {
-          success: true,
-          status: 200,
-          message: `Laser & Thermal Marking Engine received ${payload.channels.length} channel label payloads successfully.`,
-          timestamp: new Date().toISOString(),
-          dispatched_count: payload.channels.length,
-          cycle_uuid: payload.cycle_uuid,
-          printer_status: 'ONLINE (Ready)',
-          channels: payload.channels
+      // If WebSerial is connected in browser
+      if (laserWebSerialService.connected || laserWebSerialService.port) {
+        laserWebSerialService.startLaserSession({
+          stage_id: 4,
+          channels: channelsPayload
+        });
+
+        if (laserUnsubRef.current) laserUnsubRef.current();
+        const unsubLog = laserWebSerialService.onLog((entry) => {
+          appendLog(`[${entry.time}] ${entry.msg}`);
+        });
+        const unsubSession = laserWebSerialService.onSessionChange((data) => {
+          if (data?.chNum) {
+            setPrintedChannels(prev => ({ ...prev, [data.chNum]: true }));
+          }
+        });
+        laserUnsubRef.current = () => {
+          unsubLog();
+          unsubSession();
         };
       } else {
-        res = await jigService.sendPrintPayload(payload);
+        // Connected via Host Server backend COM port
+        const stage09Module = await import('../../../services/stages/stage09.service');
+        const s9 = stage09Module.stage09Service || stage09Module.default;
+        await s9.startLaserSession({
+          stage_id: 4,
+          channels: channelsPayload,
+          port: selectedLaserPort
+        });
       }
-
-      setPrintApiResponse(res);
-      const updatedPrinted = { ...printedChannels };
-      validChannels.forEach(c => {
-        updatedPrinted[c.ch] = true;
-      });
-      setPrintedChannels(updatedPrinted);
-      appendLog(`[${new Date().toLocaleTimeString()}] [PRINT API] - Print payload for ${payload.channels.length} channels dispatched successfully.`);
     } catch (err) {
-      setPrintApiResponse({
-        success: false,
-        error: err.message || 'Failed to dispatch print API request'
+      console.warn('[Stage4] Start laser session note:', err.message);
+      appendLog(`[${new Date().toLocaleTimeString()}] [LASER NOTE] ${err.message}`);
+    }
+  };
+
+  const handleStopLaserPrintSession = async () => {
+    setIsLaserReceivingMode(false);
+    if (laserUnsubRef.current) {
+      laserUnsubRef.current();
+      laserUnsubRef.current = null;
+    }
+    try {
+      laserWebSerialService.stopLaserSession();
+    } catch (_) { }
+    try {
+      const stage09Module = await import('../../../services/stages/stage09.service');
+      const s9 = stage09Module.stage09Service || stage09Module.default;
+      await s9.stopLaserSession();
+    } catch (_) { }
+    appendLog(`[${new Date().toLocaleTimeString()}] [LASER STOPPED] Laser Port receiving mode stopped by operator.`);
+
+    // Automatically mark all valid non-duplicate channels as PRINTED in frontend & database
+    const validChannelsToMark = activeChannels.filter(c => {
+      const hasImei = c.imei && String(c.imei).trim().length > 0 && c.imei !== '-';
+      const hasNic = (c.nic_sr_no || c.nic_uuid) && String(c.nic_sr_no || c.nic_uuid).trim().length > 0 && (c.nic_sr_no || c.nic_uuid) !== '-';
+      return hasImei && hasNic && !c.isDuplicate;
+    });
+
+    if (validChannelsToMark.length > 0) {
+      const newPrintedMap = { ...printedChannels };
+      const chNums = validChannelsToMark.map(c => Number(c.ch));
+      chNums.forEach(ch => {
+        newPrintedMap[ch] = true;
       });
-    } finally {
-      setIsSendingPrintApi(false);
+      setPrintedChannels(newPrintedMap);
+
+      try {
+        await jigService.markPrinted({
+          cycle_id: cycleId,
+          cycle_uuid: cycleUuid,
+          channels: chNums,
+          operator_id: user?.employee_id || user?.user_name || 'OPERATOR'
+        });
+        appendLog(`[${new Date().toLocaleTimeString()}] [DB PRINTED] Channels (${chNums.map(n => 'CH' + n).join(', ')}) marked as PRINTED in database table stage04_nic_print_records.`);
+      } catch (dbErr) {
+        console.warn('[Stage 4] Could not mark printed in DB:', dbErr.message);
+      }
+    }
+  };
+
+  // Helper to simulate incoming queries for easy verification / test in UI
+  const handleSimulateLaserQuery = async (queryCommand) => {
+    if (!isLaserReceivingMode) {
+      await handleStartLaserPrintSession();
+    }
+    appendLog(`[${new Date().toLocaleTimeString()}] [SIMULATE RX] Injected Laser Query: "${queryCommand}"`);
+
+    // In WebSerial mode
+    if (laserWebSerialService.isLaserActive) {
+      laserWebSerialService.handleIncomingText(queryCommand);
+      return;
+    }
+
+    // In Server mode or fallback simulation
+    try {
+      const stage09Module = await import('../../../services/stages/stage09.service');
+      const s9 = stage09Module.stage09Service || stage09Module.default;
+      await s9.simulateLaserAsk({ command: queryCommand });
+    } catch (_) {
+      // Fallback local response simulation
+      const match = queryCommand.match(/ch([1-8])[_\s-]*(imei|nic(?:_sr)?(?:_no)?)/i);
+      if (match) {
+        const chNum = parseInt(match[1], 10);
+        const isImei = /^imei/i.test(match[2]);
+        const chData = activeChannels.find(c => Number(c.ch) === chNum);
+        const imeiVal = chData && chData.imei ? String(chData.imei).trim() : '';
+        const rawNic = chData ? String(chData.nic_sr_no || chData.nic_uuid || '').replace(/^NIC-ZM-/i, '').trim() : '';
+        const isValid = imeiVal && rawNic && imeiVal !== '-' && rawNic !== '-';
+
+        if (!isValid) {
+          appendLog(`[${new Date().toLocaleTimeString()}] [LASER RX] - ${queryCommand} -> Ignored: Channel ${chNum} incomplete (requires both IMEI and NIC SR NO, not sent)`);
+        } else {
+          const valToSend = isImei ? imeiVal : rawNic;
+          appendLog(`[${new Date().toLocaleTimeString()}] [LASER RX] - ${queryCommand} (Channel ${chNum} ${isImei ? 'IMEI' : 'NIC Serial No'} requested)`);
+          appendLog(`[${new Date().toLocaleTimeString()}] [LASER TX] - ${valToSend}<CR>`);
+          setPrintedChannels(prev => ({ ...prev, [chNum]: true }));
+        }
+      }
     }
   };
 
@@ -1079,67 +1230,43 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     await refreshHardwarePortOptions();
   };
 
-  // Query hardware port status on mount - strict persistence across reloads
+  // Query hardware port status on mount & setup real-time disconnect watcher
   useEffect(() => {
     if (isDemoMode) return;
 
     let isMounted = true;
+    let disconnectWatcherUnsub = null;
+
     const checkInitialPortStatus = async () => {
       try {
-        // 1. Auto-reconnect WebSerial ports across reloads (F5) without disconnecting
-        if (unifiedHardwarePortManager.isSupported()) {
-          const restoredJig = await unifiedHardwarePortManager.restorePortOnMount({
-            role: 'jig',
-            stageId: 4,
-            stageName: 'Stage 4',
-            portType: 'NIC Receive Port',
-            config: jigSerialConfig,
-            operatorId: currentOperatorId
-          });
-          if (restoredJig && isMounted) {
-            setUsbConnected(true);
-            setSelectedPort(restoredJig.portName);
-            setUsbDeviceName(restoredJig.portName);
-            setTestState(prev => (prev === 'IDLE' || prev === 'USB_SCANNING') ? 'USB_CONNECTED' : prev);
-          }
-
-          const restoredLaser = await unifiedHardwarePortManager.restorePortOnMount({
-            role: 'laser',
-            stageId: 4,
-            stageName: 'Stage 4',
-            portType: 'Laser Port',
-            config: laserSerialConfig,
-            operatorId: currentOperatorId
-          });
-          if (restoredLaser && isMounted) {
-            setLaserConnected(true);
-            setSelectedLaserPort(restoredLaser.portName);
-            setLaserDeviceName(restoredLaser.portName);
-          }
-        }
-
-        // 2. Also check if backend is already connected
+        // Check if backend already has a connected JIG port (and ensure it's not laser)
         const statusRes = await jigService.getJigStatus();
         if (isMounted && statusRes && statusRes.success && statusRes.data && statusRes.data.connected) {
           const activePort = statusRes.data.port;
           const activeName = statusRes.data.device || statusRes.data.details?.friendlyName || activePort;
-          setUsbConnected(true);
-          setSelectedPort(activePort);
-          setUsbDeviceName(activeName);
-          setTestState(prev => (prev === 'IDLE' || prev === 'USB_SCANNING') ? 'USB_CONNECTED' : prev);
+          const lastLaser = localStorage.getItem('zenmeter_laser_last_port');
+          const isLaserPort = lastLaser && extractPortIdentifier(lastLaser) === extractPortIdentifier(activePort);
+          if (!isLaserPort && activePort) {
+            setUsbConnected(true);
+            setSelectedPort(activePort);
+            setUsbDeviceName(activeName);
+            setTestState(prev => (prev === 'IDLE' || prev === 'USB_SCANNING') ? 'USB_CONNECTED' : prev);
+          }
         }
 
         await refreshHardwarePortOptions();
 
-        // 3. Setup real-time unplug watcher
+        // Setup real-time unplug watcher
         if (unifiedHardwarePortManager.isSupported()) {
-          unifiedHardwarePortManager.setupDisconnectWatcher({
+          disconnectWatcherUnsub = unifiedHardwarePortManager.setupDisconnectWatcher({
             onDisconnect: (role) => {
               if (role === 'laser' && isMounted) {
+                console.warn('[Stage4] Real-time unplug detected: Laser Port');
                 setLaserConnected(false);
                 setLaserDeviceName('');
                 refreshHardwarePortOptions();
               } else if (isMounted) {
+                console.warn('[Stage4] Real-time unplug detected: NIC Receive Port');
                 setUsbConnected(false);
                 setUsbDeviceName('');
                 setTestState('IDLE');
@@ -1154,7 +1281,10 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     };
 
     checkInitialPortStatus();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+      if (disconnectWatcherUnsub) disconnectWatcherUnsub();
+    };
   }, [isDemoMode]);
 
   // Check duplicate IMEIs in DB
@@ -1207,6 +1337,26 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
             setUsbConnected(false);
             setUsbDeviceName('');
             setTestState('IDLE');
+            try {
+              localStorage.setItem('zenmeter_jig_was_connected', 'false');
+            } catch (_) { }
+            refreshHardwarePortOptions();
+          } else if (event === 'laser.port.disconnected' || event === 'laser.usb.disconnected') {
+            setLaserConnected(false);
+            setLaserDeviceName('');
+            setIsLaserReceivingMode(false);
+            try {
+              localStorage.setItem('zenmeter_laser_was_connected', 'false');
+            } catch (_) { }
+            refreshHardwarePortOptions();
+          } else if (event === 'laser.log') {
+            if (data?.log) {
+              appendLog(`[${new Date().toLocaleTimeString()}] ${data.log}`);
+            }
+          } else if (event === 'laser.channel.sent') {
+            if (data?.ch) {
+              setPrintedChannels(prev => ({ ...prev, [data.ch]: true }));
+            }
           } else if (event === 'jig.test.started') {
             setTestState('STARTING');
           } else if (event === 'jig.ack.received') {
@@ -1270,12 +1420,15 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
   // Channel classification helper
   const getChannelClassification = (c) => {
     const imeiStr = c.imei ? String(c.imei).trim() : null;
-    const isDbDup = Boolean(imeiStr && dbDuplicates.includes(imeiStr));
+    const nicStr = c.nic_sr_no ? String(c.nic_sr_no).replace(/^NIC-ZM-/i, '').trim() : (c.nic_uuid ? String(c.nic_uuid).replace(/^NIC-ZM-/i, '').trim() : null);
+
+    const isDbDup = Boolean((imeiStr && dbDuplicates.includes(imeiStr)) || (nicStr && dbDuplicates.includes(nicStr)));
 
     const sameImeiCount = imeiStr ? activeChannels.filter(ch => ch.imei && String(ch.imei).trim() === imeiStr).length : 0;
-    const isBatchDup = imeiStr ? sameImeiCount > 1 : false;
+    const sameNicCount = nicStr ? activeChannels.filter(ch => (ch.nic_sr_no || ch.nic_uuid) && String(ch.nic_sr_no || ch.nic_uuid).replace(/^NIC-ZM-/i, '').trim() === nicStr).length : 0;
+    const isBatchDup = sameImeiCount > 1 || sameNicCount > 1;
 
-    const isDuplicate = isDbDup || isBatchDup;
+    const isDuplicate = isDbDup || isBatchDup || Boolean(c.isDuplicate) || c.st === 'DUPLICATE';
     const isValid = Boolean(imeiStr) && !isDuplicate && (c.st === 'PASS' || c.st === 'CON');
 
     return {
@@ -1293,50 +1446,49 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     }
   };
 
-  // Helper to save telemetry data to DB (Saves ONLY valid, non-duplicate, non-null channels cleanly)
+  // Helper to save telemetry data to DB (Checks duplicates, saves new channels, marks duplicates)
   const autoSaveJigDataToDb = async (dataToSave) => {
     if (!dataToSave || !dataToSave.ch) return;
 
     const currentChs = dataToSave.ch;
-    const validChannelsToSave = currentChs.filter(c => {
-      const cls = getChannelClassification(c);
-      return cls.isValid;
-    });
-
-    if (validChannelsToSave.length === 0) {
-      showWarningAlert(
-        'No New Valid Channels',
-        'No valid new NIC channels available to save. Duplicate IMEIs (orange) and Null/Error data (red) were automatically prevented from saving to DB.'
-      );
-      return;
-    }
-
     setTestState('SAVING');
-    try {
-      const payloadData = {
-        ...dataToSave,
-        ch: validChannelsToSave
-      };
+    appendLog(`[${new Date().toLocaleTimeString()}] [DB CHECK] Checking duplicates & saving telemetry to stage04_nic_print_records...`);
 
+    try {
       const res = await jigService.saveJigDataToDb({
         meter_no: 'NIC_JIG_STAGE_4',
         stage_id: stageId,
-        jig_data: payloadData,
+        jig_data: dataToSave,
         operator_id: user?.employee_id || user?.user_name || user?.id || user?.name || 'OPERATOR'
       });
 
-      if (res.success) {
-        const returnedCycleId = res.cycle_id || 1;
-        const returnedCycleUuid = res.cycle_uuid || `ZMRJIG${String(returnedCycleId).padStart(4, '0')}`;
-        const savedCardsCount = res.saved_channels || 0;
-        const returnedNicCards = res.nic_cards || [];
+      if (res && (res.success || res.cycle_id)) {
+        const returnedChannels = res.channels || res.data?.channels || [];
+        const returnedCycleId = res.cycle_id || res.data?.cycle_id || 1;
+        const returnedCycleUuid = res.cycle_uuid || res.data?.cycle_uuid || `ZMRJIG${String(returnedCycleId).padStart(4, '0')}`;
+        const savedCardsCount = res.saved_channels || res.data?.saved_channels || 0;
+        const returnedNicCards = res.nic_cards || res.data?.nic_cards || [];
+        const duplicateList = res.duplicate_channels || res.data?.duplicate_channels || [];
 
-        // Update local channels state with assigned nic_sr_no for saved cards
+        // Update local channels state with assigned nic_sr_no and duplicate / saved flags
         const updatedChannels = currentChs.map(c => {
-          const match = returnedNicCards.find(n => n.channel === c.ch);
-          if (match) {
-            const srNo = String(match.nic_sr_no || match.nic_uuid || c.imei).replace(/^NIC-ZM-/i, '').trim();
-            return { ...c, nic_sr_no: srNo, nic_uuid: srNo, isSavedToDb: true };
+          const matchReturned = returnedChannels.find(rc => rc.ch === c.ch);
+          if (matchReturned) {
+            const srNo = String(matchReturned.nic_sr_no || matchReturned.nic_uuid || c.nic_sr_no || c.imei).replace(/^NIC-ZM-/i, '').trim();
+            const isDup = Boolean(matchReturned.isDuplicate || matchReturned.st === 'DUPLICATE');
+            return {
+              ...c,
+              ...matchReturned,
+              nic_sr_no: srNo,
+              nic_uuid: srNo,
+              isDuplicate: isDup,
+              isSavedToDb: !isDup && Boolean(matchReturned.isSavedToDb || matchReturned.st === 'PASS')
+            };
+          }
+          const matchCard = returnedNicCards.find(n => n.channel === c.ch);
+          if (matchCard) {
+            const srNo = String(matchCard.nic_sr_no || matchCard.nic_uuid || c.imei).replace(/^NIC-ZM-/i, '').trim();
+            return { ...c, nic_sr_no: srNo, nic_uuid: srNo, isSavedToDb: true, isDuplicate: false, st: 'PASS' };
           }
           return c;
         });
@@ -1349,17 +1501,27 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
         }));
 
         const nowTimestamp = formatTimestamp();
-        setIsSavedToDb(true);
+        setIsSavedToDb(savedCardsCount > 0);
         setCycleId(returnedCycleId);
         setCycleUuid(returnedCycleUuid);
         setSaveTimestamp(nowTimestamp);
         setSavedCount(savedCardsCount);
         setTestState('SAVED');
 
-        checkDbDuplicates(updatedChannels);
-        // Note: No modal popup alert shown here to keep view uncluttered as requested!
+        if (duplicateList && duplicateList.length > 0) {
+          const dupIds = duplicateList.map(d => d.imei || d.nic_sr_no).filter(Boolean);
+          setDbDuplicates(prev => [...new Set([...prev, ...dupIds])]);
+          appendLog(`[${new Date().toLocaleTimeString()}] [WARN] ${duplicateList.length} duplicate channel(s) detected in DB. Duplicates marked and skipped from re-saving.`);
+          showWarningAlert(
+            'Duplicate Records Detected',
+            `${duplicateList.length} channel(s) (${duplicateList.map(d => 'CH' + d.channel).join(', ')}) already exist in database table stage04_nic_print_records.`
+          );
+        } else {
+          appendLog(`[${new Date().toLocaleTimeString()}] [DB SUCCESS] ${savedCardsCount} new NIC card(s) saved to stage04_nic_print_records. Cycle #${returnedCycleId} (${returnedCycleUuid}).`);
+        }
       } else {
         setTestState('DATA_RECEIVED');
+        appendLog(`[${new Date().toLocaleTimeString()}] [DB NOTICE] ${res?.message || 'Save finished with notices.'}`);
       }
     } catch (err) {
       console.error('[Frontend] Auto save notice:', err);
@@ -1388,21 +1550,32 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
 
       appendLog(`[${timeStr}] [TX] - START (DEMO PROTOCOL INITIATED)`);
 
-      setTimeout(() => {
+      setTimeout(async () => {
         appendLog(`[${timeStr}] [RX] - ACK (DEMO PROTOCOL CONFIRMED)`);
         appendLog(`[${timeStr}] [TX] - GET_DATA`);
 
-        setTimeout(() => {
-          const freshDemo = generateDemoTelemetry();
+        // Check DB for current highest sequence to generate unique non-duplicate auto numbers
+        let nextBase = null;
+        let nextNic = null;
+        try {
+          const seqRes = await jigService.getNextDemoSequence();
+          if (seqRes && seqRes.baseImei) {
+            nextBase = seqRes.baseImei;
+          }
+          if (seqRes && (seqRes.baseNicNum !== undefined || seqRes.baseNic !== undefined)) {
+            nextNic = seqRes.baseNicNum ?? seqRes.baseNic;
+          }
+        } catch (_) { }
+
+        setTimeout(async () => {
+          const freshDemo = generateDemoTelemetry(null, nextBase, nextNic);
           setJigData(freshDemo.data);
-          setCycleId(freshDemo.cycleId);
-          setCycleUuid(freshDemo.cycleUuid);
-          setSaveTimestamp(freshDemo.timestamp);
-          setIsSavedToDb(true);
-          setSavedCount(8);
           setTestState('DATA_RECEIVED');
           setIsSimulatingDemo(false);
           freshDemo.logs.forEach(l => appendLog(l));
+
+          // Save Demo telemetry directly to database stage04_nic_print_records with duplicate checking
+          await autoSaveJigDataToDb(freshDemo.data);
         }, 600);
       }, 500);
 
@@ -2256,20 +2429,78 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
         {/* Bottom of 8 Channel Boxes: Collapsible Docklight-Style Communication Terminal Logs */}
         {showLogsConsole && (
           <div className="card bg-dark text-white border-secondary mb-3 font-mono shadow-sm">
-            <div className="card-header bg-dark border-secondary py-2 px-3 d-flex justify-content-between align-items-center">
-              <span className="small text-success fw-bold d-flex align-items-center gap-1">
-                <i className="ti ti-terminal"></i> Serial Communication Log
-              </span>
-              <button className="btn btn-xs btn-outline-light" onClick={() => setJigLogs([])}>Clear Log</button>
+            <div className="card-header bg-dark border-secondary py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div className="d-flex align-items-center gap-2">
+                <span className="small text-success fw-bold d-flex align-items-center gap-1">
+                  <i className="ti ti-terminal"></i> Serial Communication Log
+                </span>
+                {isLaserReceivingMode && (
+                  <span className="badge bg-success-subtle text-success border border-success px-2 py-0.5 font-mono d-inline-flex align-items-center gap-1.5">
+                    <span className="spinner-grow spinner-grow-sm text-success" style={{ width: '7px', height: '7px' }}></span>
+                    Laser Port: Receiving Mode ON
+                  </span>
+                )}
+              </div>
+              <div className="d-flex align-items-center gap-2">
+                {isLaserReceivingMode && (
+                  <div className="btn-group btn-group-sm">
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-outline-info text-nowrap"
+                      onClick={() => handleSimulateLaserQuery('ch1_imei')}
+                      title="Simulate Laser Machine asking for Channel 1 IMEI"
+                    >
+                      Test ch1_imei
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-outline-info text-nowrap"
+                      onClick={() => handleSimulateLaserQuery('ch1_nic_sr_no')}
+                      title="Simulate Laser Machine asking for Channel 1 NIC Serial Number"
+                    >
+                      Test ch1_nic_sr_no
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-outline-warning text-nowrap"
+                      onClick={() => {
+                        for (let ch = 1; ch <= 8; ch++) {
+                          setTimeout(() => handleSimulateLaserQuery(`ch${ch}_imei`), (ch - 1) * 300);
+                          setTimeout(() => handleSimulateLaserQuery(`ch${ch}_nic_sr_no`), (ch - 1) * 300 + 150);
+                        }
+                      }}
+                      title="Simulate Laser Machine querying all 8 channels sequentially"
+                    >
+                      Test All Channels
+                    </button>
+                  </div>
+                )}
+                <button className="btn btn-xs btn-outline-light" onClick={() => setJigLogs([])}>Clear Log</button>
+              </div>
             </div>
-            <div className="card-body p-3 text-xs" style={{ maxHeight: '200px', overflowY: 'auto' }}>
+            <div className="card-body p-3 text-xs" style={{ maxHeight: '250px', overflowY: 'auto' }}>
               {jigLogs.length === 0 ? (
                 <div className="text-secondary opacity-75">
-                  No serial communication logs recorded yet. Plug in USB device and click "Start Jig test".
+                  No serial communication logs recorded yet. Plug in USB device and click "Start Jig test" or click "Print" to arm Laser Port receiving mode.
                 </div>
               ) : (
                 jigLogs.map((logStr, idx) => (
-                  <div key={idx} className={logStr.includes('[ERR]') ? 'text-danger fw-bold' : logStr.includes('[RX]') ? 'text-info fw-bold' : 'text-warning'}>
+                  <div
+                    key={idx}
+                    className={
+                      logStr.includes('[ERR]')
+                        ? 'text-danger fw-bold'
+                        : logStr.includes('[LASER TX]')
+                          ? 'text-success fw-bold'
+                          : logStr.includes('[LASER RX]') || logStr.includes('[SIMULATE RX]')
+                            ? 'text-info fw-bold'
+                            : logStr.includes('[LASER ARMED]') || logStr.includes('[LASER LISTENING]')
+                              ? 'text-warning-emphasis fw-bold'
+                              : logStr.includes('[RX]')
+                                ? 'text-info fw-bold'
+                                : 'text-warning'
+                    }
+                  >
                     {logStr}
                   </div>
                 ))
@@ -2305,11 +2536,10 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
             {/* Demo Jig Test Button (Left side of Start Jig test) - Enabled when NIC Receive Port is connected */}
             <button
               type="button"
-              className={`btn btn-sm px-3.5 py-1.5 fw-bold shadow-sm d-inline-flex align-items-center text-nowrap ${
-                !usbConnected || testState === 'STARTING' || testState === 'SAVING'
+              className={`btn btn-sm px-3.5 py-1.5 fw-bold shadow-sm d-inline-flex align-items-center text-nowrap ${!usbConnected || testState === 'STARTING' || testState === 'SAVING'
                   ? 'btn-outline-secondary opacity-50'
                   : 'btn-outline-success'
-              }`}
+                }`}
               onClick={() => handleJigStart(true)}
               disabled={!usbConnected || testState === 'STARTING' || testState === 'SAVING'}
               title={!usbConnected ? "Connect NIC Receive Port to enable Demo Jig test" : "Simulate 8-Channel Hardware Telemetry Protocol (Demo Mode)"}
@@ -2320,11 +2550,10 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
 
             {/* Start Jig Test Button - Enabled when NIC Receive Port is connected */}
             <button
-              className={`btn btn-sm px-3.5 py-1.5 fw-bold shadow-sm d-inline-flex align-items-center text-nowrap ${
-                !usbConnected || testState === 'STARTING' || testState === 'SAVING'
+              className={`btn btn-sm px-3.5 py-1.5 fw-bold shadow-sm d-inline-flex align-items-center text-nowrap ${!usbConnected || testState === 'STARTING' || testState === 'SAVING'
                   ? 'btn-secondary opacity-50'
                   : 'btn-primary'
-              }`}
+                }`}
               onClick={() => handleJigStart(false)}
               disabled={!usbConnected || testState === 'STARTING' || testState === 'SAVING'}
               title={!usbConnected ? "Connect NIC Receive Port to enable Start Jig test" : "Send START to USB -> Receive Data -> Check Duplicates -> Save DB"}
@@ -2337,18 +2566,27 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                   : 'Start Jig test'}
             </button>
 
-            {/* Print Button - Enabled when Laser Port is connected and test data exists */}
+            {/* Print Button - Enabled when test data exists and has valid new channels */}
             <button
               type="button"
-              onClick={handleOpenPrintModal}
-              disabled={!laserConnected || !jigData || !jigData.ch || jigData.ch.length === 0}
-              className={`btn btn-sm px-3.5 py-1.5 fw-bold shadow-2xs text-white d-inline-flex align-items-center ${
-                !laserConnected || !jigData || !jigData.ch || jigData.ch.length === 0 ? 'opacity-50' : ''
-              }`}
-              style={{ backgroundColor: '#ff7043', borderColor: '#ff7043' }}
-              title={!laserConnected ? "Connect Laser Port to enable Print" : !jigData || !jigData.ch ? "Run a test to enable Print" : "Print Channel JSON Data & Send to Printer API"}
+              onClick={isLaserReceivingMode ? handleStopLaserPrintSession : handleStartLaserPrintSession}
+              disabled={!activeChannels.some(c => (c.isSavedToDb || (c.imei && (c.st === 'PASS' || c.st === 'CON'))) && !c.isDuplicate)}
+              className={`btn btn-sm px-3.5 py-1.5 fw-bold shadow-2xs text-white d-inline-flex align-items-center ${!activeChannels.some(c => (c.isSavedToDb || (c.imei && (c.st === 'PASS' || c.st === 'CON'))) && !c.isDuplicate) ? 'opacity-50' : ''
+                }`}
+              style={{
+                backgroundColor: isLaserReceivingMode ? '#d32f2f' : '#ff7043',
+                borderColor: isLaserReceivingMode ? '#b71c1c' : '#ff7043'
+              }}
+              title={
+                !activeChannels.some(c => (c.isSavedToDb || (c.imei && (c.st === 'PASS' || c.st === 'CON'))) && !c.isDuplicate)
+                  ? "Run Jig test or Demo Jig test to collect & save new channels before printing"
+                  : isLaserReceivingMode
+                    ? "Stop Laser Port Receiving Mode & Save All Channels as PRINTED in DB"
+                    : "Start Laser Port Receiving Mode (opens log & listens for ch1_imei, ch1_nic_sr_no, etc.)"
+              }
             >
-              <i className="ti ti-printer me-1.5"></i> Print
+              <i className={`ti ${isLaserReceivingMode ? 'ti-broadcast-off' : 'ti-printer'} me-1.5`}></i>
+              {isLaserReceivingMode ? 'Stop Laser Mode' : 'Print'}
             </button>
 
             {/* Validate QR's Button - Enabled when test has been executed */}
@@ -2362,7 +2600,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                     imei: String(c.imei || '').trim()
                   }));
                   const stateToSave = {
-                    jigData,
+                    cycleId: cycleId || 1,
                     cycleUuid: cycleUuid || 'CYC-' + Date.now().toString().slice(-6),
                     activeChannels: cleanedChannels,
                     workId: activeWorkForm?.form_id || activeWorkForm?.work_id || 'WORK-STG4-001',
@@ -2375,9 +2613,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                 }
               }}
               disabled={!jigData || !jigData.ch || jigData.ch.length === 0}
-              className={`btn btn-sm btn-outline-primary px-3.5 py-1.5 fw-bold shadow-2xs d-inline-flex align-items-center ${
-                !jigData || !jigData.ch || jigData.ch.length === 0 ? 'opacity-50' : ''
-              }`}
+              className={`btn btn-sm btn-outline-primary px-3.5 py-1.5 fw-bold shadow-2xs d-inline-flex align-items-center ${!jigData || !jigData.ch || jigData.ch.length === 0 ? 'opacity-50' : ''
+                }`}
               title={!jigData || !jigData.ch || jigData.ch.length === 0 ? "Run Demo Jig test or Start Jig test to enable Validate QR's" : "Open QR Validation and Scanner Interface for tested NIC cards"}
             >
               <i className="ti ti-qrcode me-1.5"></i> Validate QR's
@@ -2680,124 +2917,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
         </div>
       </Modal>
 
-      {/* Laser & Thermal Printer JSON Payload Modal */}
-      <Modal
-        isOpen={isPrintModalOpen}
-        onClose={() => setIsPrintModalOpen(false)}
-        title="NIC Card Label Print Payload (JSON Data)"
-        size="lg"
-      >
-        <div className="p-2">
-          {(() => {
-            const validChannels = activeChannels.filter(c => c.imei && (c.st === 'PASS' || c.st === 'CON'));
-            if (validChannels.length === 0) {
-              return (
-                <div className="text-center py-5 text-muted border rounded-3 bg-light">
-                  <i className="ti ti-printer-off fs-1 d-block mb-2 text-warning opacity-75"></i>
-                  <h6 className="fw-bold text-dark mb-1">No Valid Channels to Print</h6>
-                  <p className="small mb-0 text-secondary">
-                    Please click "Start Demo Test" or "Start Jig test" to generate channel telemetry with valid IMEI numbers before printing.
-                  </p>
-                </div>
-              );
-            }
 
-            const batchJson = validChannels.map((c, idx) => ({
-              s_no: idx + 1,
-              imei_no: String(c.imei || '').trim(),
-              comms_technology: String(c.comms_technology || "12")
-            }));
-
-            return (
-              <div>
-                {/* Header Summary Bar inside Modal */}
-                <div className="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-3 p-3 bg-light rounded-3 border">
-                  <div>
-                    <div className="fw-bold text-dark d-flex align-items-center gap-2">
-                      <i className="ti ti-printer text-primary fs-5"></i>
-                      <span>Stage 4 Laser / Thermal Print Dispatch</span>
-                      <span className="badge bg-primary text-white font-mono px-2 py-0.5" style={{ fontSize: '0.72rem' }}>
-                        {batchJson.length} Channels
-                      </span>
-                      {cycleUuid && (
-                        <span className="badge bg-dark text-white font-mono px-2 py-0.5" style={{ fontSize: '0.72rem' }}>
-                          {cycleUuid}
-                        </span>
-                      )}
-                    </div>
-                    <small className="text-muted d-block mt-0.5">
-                      Batch API payload with sequential <code className="text-primary font-mono fw-bold">s_no</code>, <code className="text-primary font-mono fw-bold">imei_no</code>, and <code className="text-primary font-mono fw-bold">comms_technology</code> dispatched to Print Engine.
-                    </small>
-                  </div>
-
-                  <div className="d-flex align-items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-outline-secondary font-mono d-flex align-items-center gap-1"
-                      onClick={() => {
-                        navigator.clipboard.writeText(JSON.stringify(batchJson, null, 2));
-                        showWarningAlert('JSON Copied', 'Batch print payload copied to clipboard.');
-                      }}
-                    >
-                      <i className="ti ti-copy"></i> Copy JSON
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary fw-bold font-mono d-flex align-items-center gap-1 shadow-sm"
-                      onClick={handleSendPrintApi}
-                      disabled={isSendingPrintApi}
-                    >
-                      <i className={`ti ${isSendingPrintApi ? 'ti-loader spin' : 'ti-send'}`}></i>
-                      {isSendingPrintApi ? 'Sending API...' : 'Send to Printer API'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* API Response Alert if already sent */}
-                {printApiResponse && (
-                  <div className={`alert ${printApiResponse.success ? 'alert-success' : 'alert-danger'} p-3 rounded-3 mb-3 d-flex align-items-start gap-2 shadow-2xs`}>
-                    <i className={`ti ${printApiResponse.success ? 'ti-circle-check fs-4 text-success' : 'ti-alert-circle fs-4 text-danger'} flex-shrink-0 mt-0.5`}></i>
-                    <div className="flex-grow-1">
-                      <div className="d-flex justify-content-between align-items-center">
-                        <strong className="d-block">{printApiResponse.success ? 'HTTP 200 OK — Batch Print API Dispatched Successfully' : 'Print API Error'}</strong>
-                        <span className="badge bg-white text-dark border font-mono text-2xs">
-                          {printApiResponse.timestamp || new Date().toLocaleTimeString()}
-                        </span>
-                      </div>
-                      <span className="small d-block mt-0.5">{printApiResponse.message || printApiResponse.error}</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Batch API JSON Payload Display */}
-                <div className="card border rounded-3 bg-dark text-white font-mono shadow-sm mb-3">
-                  <div className="card-header bg-dark border-secondary py-2 px-3 d-flex justify-content-between align-items-center">
-                    <span className="text-warning-emphasis fw-bold small d-flex align-items-center gap-1.5">
-                      <i className="ti ti-code"></i>
-                      <span>Batch API JSON Payload ({batchJson.length} items &bull; s_no indexed)</span>
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-outline-light font-mono"
-                      onClick={() => {
-                        navigator.clipboard.writeText(JSON.stringify(batchJson, null, 2));
-                        showWarningAlert('JSON Copied', 'Batch JSON payload copied to clipboard.');
-                      }}
-                    >
-                      <i className="ti ti-copy me-1"></i>Copy
-                    </button>
-                  </div>
-                  <div className="card-body p-3 text-xs" style={{ maxHeight: '460px', overflowY: 'auto' }}>
-                    <pre className="mb-0 text-success" style={{ fontFamily: 'monospace', fontSize: '0.85rem', lineHeight: '1.5', whiteSpace: 'pre-wrap' }}>
-                      {JSON.stringify(batchJson, null, 2)}
-                    </pre>
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-        </div>
-      </Modal>
 
       {/* Print Stylesheet and Utilities */}
       <style>{`
@@ -2852,26 +2972,26 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
       badgeClass = 'bg-primary text-white';
       badgeText = 'TESTING';
       statusIcon = 'ti-loader spin';
-    } else if (cls.isDuplicate) {
-      cardBorderStyle = { border: '2px solid #f59e0b', backgroundColor: '#ffffff', boxShadow: '0 0 8px rgba(245, 158, 11, 0.2)' };
-      const stClean = c.st === 'PASS' ? 'PASS' : c.st === 'CON' ? 'CON' : (c.st || '');
-      badgeClass = (stClean === 'PASS' || stClean === 'CON') ? 'bg-success text-white fw-bold' : 'bg-secondary-subtle text-secondary border';
-      badgeText = stClean;
-      statusIcon = (stClean === 'PASS' || stClean === 'CON') ? 'ti-check' : 'ti-power';
+    } else if (cls.isDuplicate || c.isDuplicate || c.st === 'DUPLICATE') {
+      cardBorderStyle = { border: '2px solid #f97316', backgroundColor: '#fffbf5', boxShadow: '0 0 8px rgba(249, 115, 22, 0.2)' };
+      badgeClass = 'bg-warning text-dark fw-bold border border-warning';
+      badgeText = 'DUPLICATE';
+      statusIcon = 'ti-alert-triangle';
     } else if (c.st === 'FAIL') {
       cardBorderStyle = { border: '2px solid #ef4444', backgroundColor: '#ffffff', boxShadow: '0 0 8px rgba(239, 68, 68, 0.2)' };
       badgeClass = 'bg-danger text-white fw-bold';
       badgeText = 'FAIL';
       statusIcon = 'ti-alert-circle';
-    } else if (cls.isValid) {
+    } else if (cls.isValid || c.st === 'PASS' || c.isSavedToDb) {
       cardBorderStyle = { border: '2px solid #10b981', backgroundColor: '#ffffff', boxShadow: '0 0 8px rgba(16, 185, 129, 0.2)' };
       badgeClass = 'bg-success text-white fw-bold';
-      badgeText = c.st === 'PASS' ? 'PASS' : c.st;
+      badgeText = 'PASS';
       statusIcon = 'ti-check';
     }
 
-    const isPrinted = Boolean(printedChannels[c.ch]);
-    const isSaved = Boolean(c.nic_uuid || (c.isSavedToDb && isSavedToDb));
+    const isDuplicateChannel = cls.isDuplicate || c.isDuplicate || c.st === 'DUPLICATE';
+    const isPrinted = Boolean(printedChannels[c.ch] || c.is_printed);
+    const isSaved = Boolean(c.isSavedToDb && !isDuplicateChannel);
 
     return (
       <div key={c.ch} className="col-lg-3 col-md-6 col-12">
@@ -2903,7 +3023,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
             )}
             <div className="d-flex justify-content-between align-items-center py-1 border-bottom border-light-subtle">
               <span className="text-secondary" style={{ fontSize: '11px' }}>imei:</span>
-              <span className={`fw-bold font-mono ${cls.isDuplicate ? 'text-warning text-dark' : 'text-dark'}`} style={{ fontSize: '11.5px' }}>
+              <span className={`fw-bold font-mono ${isDuplicateChannel ? 'text-warning text-dark' : 'text-dark'}`} style={{ fontSize: '11.5px' }}>
                 {c.imei || '-'}
               </span>
             </div>
@@ -2928,8 +3048,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                 <span className="text-primary fw-bold text-3xs d-inline-flex align-items-center gap-1">
                   <i className="ti ti-loader spin"></i>Processing...
                 </span>
-              ) : cls.isDuplicate ? (
-                <span className="badge bg-warning-subtle text-dark border border-warning px-1.5 py-0.5" style={{ fontSize: '10px' }}>
+              ) : isDuplicateChannel ? (
+                <span className="badge bg-warning text-dark fw-bold border border-warning px-1.5 py-0.5" style={{ fontSize: '10px' }}>
                   DUPLICATE
                 </span>
               ) : isSaved ? (
@@ -2944,8 +3064,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
             <div className="d-flex justify-content-between align-items-center py-1">
               <span className="text-secondary" style={{ fontSize: '11px' }}>QR-Print:</span>
               {isPrinted ? (
-                <span className="badge bg-success-subtle text-success border border-success px-1.5 py-0.5" style={{ fontSize: '10px' }}>
-                  Printed
+                <span className="badge bg-success text-white fw-bold px-1.5 py-0.5" style={{ fontSize: '10px' }}>
+                  <i className="ti ti-check me-0.5"></i> PRINTED
                 </span>
               ) : (
                 <span className="text-muted" style={{ fontSize: '11px' }}>-</span>

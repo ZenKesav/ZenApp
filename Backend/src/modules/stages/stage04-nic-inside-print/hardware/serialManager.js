@@ -38,9 +38,45 @@ function broadcastWs(event, data) {
 
 class SerialManager {
   /**
+   * Check physical port presence in OS Device Manager (catches cable pull-out on Windows)
+   */
+  static async checkPortHealth() {
+    if (!isConnected || !activePortPath || !SerialPort) return;
+    try {
+      const list = await SerialPort.list();
+      const targetCom = (String(activePortPath).match(/COM\d+/i) || [])[0]?.toUpperCase();
+      const stillPresent = list.some(p => {
+        const pCom = (String(p.path).match(/COM\d+/i) || String(p.friendlyName).match(/COM\d+/i) || [])[0]?.toUpperCase();
+        return (targetCom && pCom === targetCom) || p.path === activePortPath;
+      });
+
+      if (!stillPresent) {
+        console.warn(`[SerialManager] Physical USB port ${activePortPath} was unplugged! Auto-disconnecting.`);
+        const unpluggedPort = activePortPath;
+        try {
+          if (activePortInstance && activePortInstance.isOpen) {
+            activePortInstance.close(() => {});
+          }
+        } catch (_) {}
+        activePortInstance = null;
+        activePortPath = null;
+        isConnected = false;
+        connectionDetails = null;
+        broadcastWs('jig.usb.disconnected', {
+          port: unpluggedPort,
+          reason: 'Physical USB hardware cable unplugged'
+        });
+      }
+    } catch (_) {}
+  }
+
+  /**
    * Get current connection status
    */
   static getStatus() {
+    if (isConnected && activePortPath) {
+      SerialManager.checkPortHealth();
+    }
     const open = Boolean(isConnected && activePortInstance && activePortInstance.isOpen);
     return {
       connected: open,
@@ -76,14 +112,27 @@ class SerialManager {
       targetPath = targetPath.replace('/dev/tty.', '/dev/cu.');
     }
 
-    const matchedInfo = availablePorts.find(p =>
-      p.path === targetPath ||
-      p.shortName === targetPath ||
-      p.friendlyName === targetPath ||
-      p.label === targetPath
-    ) || availablePorts[0];
+    const targetCom = (String(targetPath).match(/COM\d+/i) || [])[0]?.toUpperCase();
+    const matchedInfo = availablePorts.find(p => {
+      if (p.path === targetPath || p.shortName === targetPath || p.friendlyName === targetPath || p.label === targetPath) return true;
+      if (targetCom) {
+        const pCom = (String(p.path).match(/COM\d+/i) || String(p.shortName).match(/COM\d+/i) || String(p.friendlyName).match(/COM\d+/i) || [])[0]?.toUpperCase();
+        if (pCom === targetCom) return true;
+      }
+      return false;
+    });
 
-    const portToUse = matchedInfo ? matchedInfo.path : availablePorts[0].path;
+    if (!matchedInfo) {
+      return {
+        connected: false,
+        error: {
+          code: 'JIG-USB-002',
+          message: `Target port ${targetPath} is not available in detected system ports.`
+        }
+      };
+    }
+
+    const portToUse = matchedInfo.path;
 
     // If already connected to requested port, return current connection without closing/reopening
     if (isConnected && activePortInstance && activePortPath === portToUse && activePortInstance.isOpen) {
@@ -153,10 +202,22 @@ class SerialManager {
 
         port.on('error', (err) => {
           console.error(`[SerialManager] Serial port error on ${portToUse}:`, err.message);
-          broadcastWs('jig.error', {
-            code: 'JIG-USB-001',
-            message: `Serial COM port error: ${err.message}`
-          });
+          const isDisconnectErr = /(disconnected|not found|access denied|device|readfile|closed|bad file descriptor|no such file)/i.test(err.message || '');
+          if (isDisconnectErr) {
+            isConnected = false;
+            activePortInstance = null;
+            activePortPath = null;
+            connectionDetails = null;
+            broadcastWs('jig.usb.disconnected', {
+              port: portToUse,
+              reason: `Physical USB cable unplugged: ${err.message}`
+            });
+          } else {
+            broadcastWs('jig.error', {
+              code: 'JIG-USB-001',
+              message: `Serial COM port error: ${err.message}`
+            });
+          }
         });
 
         broadcastWs('jig.usb.connected', {
@@ -430,6 +491,13 @@ class SerialManager {
       };
     }
   }
+}
+
+// Background health check polling every 2 seconds to detect physical cable unplugging
+if (typeof setInterval !== 'undefined') {
+  setInterval(() => {
+    SerialManager.checkPortHealth();
+  }, 2000);
 }
 
 module.exports = SerialManager;

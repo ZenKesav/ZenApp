@@ -26,14 +26,32 @@ export default defineConfig(({ mode }) => {
         '/api': {
           target: BACKEND_URL,
           changeOrigin: true,
+          configure: (proxy) => {
+            proxy.on('error', (err, _req, res) => {
+              if (res && !res.headersSent && typeof res.writeHead === 'function') {
+                res.writeHead(502, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: 'Backend server unavailable', message: err.message }));
+              }
+            });
+          },
         },
         '/ws': {
           target: BACKEND_URL,
           ws: true,
+          configure: (proxy) => {
+            proxy.on('error', () => {
+              // Gracefully handle websocket proxy error when backend is offline
+            });
+          },
         },
         '/socket.io': {
           target: BACKEND_URL,
           ws: true,
+          configure: (proxy) => {
+            proxy.on('error', () => {
+              // Gracefully handle socket.io proxy error when backend is offline
+            });
+          },
         },
       },
     },

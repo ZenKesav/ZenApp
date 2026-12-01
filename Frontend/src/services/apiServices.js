@@ -120,7 +120,11 @@ export const jigService = {
     return request(`/jig/records${query ? `?${query}` : ''}`);
   },
   checkDuplicateImeis: (data = {}) => request('/jig/check-duplicates', { method: 'POST', body: JSON.stringify(data) }),
+  getNextDemoSequence: () => request('/jig/next-sequence'),
   sendPrintPayload: (data = {}) => request('/jig/print', { method: 'POST', body: JSON.stringify(data) }),
+  markPrinted: (data = {}) => request('/jig/mark-printed', { method: 'POST', body: JSON.stringify(data) }),
+  validateQr: (data = {}) => request('/jig/validate-qr', { method: 'POST', body: JSON.stringify(data) }),
+  validateQrBatch: (data = {}) => request('/jig/validate-qr-batch', { method: 'POST', body: JSON.stringify(data) }),
   resetJigTest: (data = {}) => request('/jig/reset', { method: 'POST', body: JSON.stringify(data) })
 };
 

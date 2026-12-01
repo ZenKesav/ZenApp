@@ -19,6 +19,31 @@ function convertPlaceholders(sql) {
 
 async function ensureDatabaseExists() {
   const targetDb = dbConfig.database || 'Zenmeter';
+
+  // 1. First probe if the target database is already accessible directly
+  const probeClient = new Client({
+    host: dbConfig.host,
+    port: dbConfig.port,
+    user: dbConfig.user,
+    password: dbConfig.password,
+    database: targetDb,
+    connectionTimeoutMillis: dbConfig.connectionTimeoutMillis || 5000,
+  });
+
+  try {
+    await probeClient.connect();
+    await probeClient.end();
+    // Target database already exists and credentials are valid
+    return;
+  } catch (err) {
+    try { await probeClient.end(); } catch (e) { }
+    // Only attempt database creation if targetDb definitively does not exist (PostgreSQL error 3D000)
+    if (err.code !== '3D000') {
+      return;
+    }
+  }
+
+  // 2. Target database does not exist, attempt to create via default 'postgres' database
   const adminConfig = {
     host: dbConfig.host,
     port: dbConfig.port,
@@ -61,12 +86,15 @@ async function initDatabase() {
       password: dbConfig.password,
       database: targetDb,
       max: dbConfig.max || 20,
-      idleTimeoutMillis: dbConfig.idleTimeoutMillis || 30000,
-      connectionTimeoutMillis: dbConfig.connectionTimeoutMillis || 5000,
+      min: dbConfig.min !== undefined ? dbConfig.min : 2,
+      idleTimeoutMillis: dbConfig.idleTimeoutMillis || 60000,
+      connectionTimeoutMillis: dbConfig.connectionTimeoutMillis || 15000,
+      keepAlive: dbConfig.keepAlive !== false,
+      keepAliveInitialDelayMillis: dbConfig.keepAliveInitialDelayMillis || 10000,
     });
 
     pgPool.on('error', (err) => {
-      logger.error('[ERROR] Unexpected PostgreSQL Pool Error:', err);
+      logger.warn(`[PostgreSQL Pool Notice] Idle client disconnected: ${err.message}`);
     });
 
     const client = await pgPool.connect();
@@ -331,11 +359,19 @@ async function initDatabase() {
   }
 }
 
-async function pgQuery(text, params = []) {
-  if (!isConnected || !pgPool) return null;
+async function pgQuery(text, params = [], retries = 2) {
+  if (!pgPool) return null;
   try {
-    return await pgPool.query(text, params);
+    const res = await pgPool.query(text, params);
+    isConnected = true;
+    return res;
   } catch (err) {
+    const isTransient = /timeout|ECONNRESET|ECONNREFUSED|Connection terminated|connection closed/i.test(err.message);
+    if (isTransient && retries > 0) {
+      logger.warn(`[PostgreSQL Transient Blip] ${err.message}. Retrying query in 300ms (${retries} attempts left)...`);
+      await new Promise(r => setTimeout(r, 300));
+      return await pgQuery(text, params, retries - 1);
+    }
     logger.error('PostgreSQL Query Error:', err.message);
     throw err;
   }

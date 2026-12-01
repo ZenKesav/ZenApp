@@ -8,7 +8,10 @@ module.exports = {
   user: process.env.DB_USER || 'ZenmeterApplication',
   password: process.env.DB_PASSWORD || '@Kesavk7',
   database: process.env.DB_NAME || 'Zenmeter',
-  max: 20,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5000
+  max: parseInt(process.env.DB_POOL_MAX || '20', 10),
+  min: parseInt(process.env.DB_POOL_MIN || '2', 10),
+  idleTimeoutMillis: parseInt(process.env.DB_IDLE_TIMEOUT || '60000', 10),
+  connectionTimeoutMillis: parseInt(process.env.DB_CONNECTION_TIMEOUT || '15000', 10),
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000
 };

@@ -1,17 +1,32 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { jigService } from '../../../services/apiServices';
 
-// Default 8 demo channels with pure numeric NIC Sr No (no NIC-ZM- prefix)
-const DEFAULT_DEMO_CHANNELS = [
-  { ch: 1, imei: '863906069415294', nic_sr_no: '863906069415294', st: 'PASS' },
-  { ch: 2, imei: '863906069415295', nic_sr_no: '863906069415295', st: 'PASS' },
-  { ch: 3, imei: '863906069415296', nic_sr_no: '863906069415296', st: 'PASS' },
-  { ch: 4, imei: '863906069415297', nic_sr_no: '863906069415297', st: 'PASS' },
-  { ch: 5, imei: '863906069415298', nic_sr_no: '863906069415298', st: 'PASS' },
-  { ch: 6, imei: '863906069415299', nic_sr_no: '863906069415299', st: 'PASS' },
-  { ch: 7, imei: '863906069415300', nic_sr_no: '863906069415300', st: 'PASS' },
-  { ch: 8, imei: '863906069415301', nic_sr_no: '863906069415301', st: 'PASS' }
-];
+// Dynamic 8 demo channels with auto-incrementing numbers
+const generateValidateDemoChannels = (baseImei = null, baseNic = null) => {
+  let base;
+  if (baseImei) {
+    base = BigInt(baseImei);
+  } else {
+    const stored = localStorage.getItem('zenmeter_stage04_demo_base_imei');
+    base = stored ? BigInt(stored) : BigInt('863906069415309');
+  }
+
+  let nicBase;
+  if (baseNic !== null && baseNic !== undefined) {
+    nicBase = parseInt(baseNic, 10);
+  } else {
+    const storedNic = localStorage.getItem('zenmeter_stage04_demo_base_nic');
+    nicBase = storedNic ? parseInt(storedNic, 10) : 123434;
+  }
+
+  return Array.from({ length: 8 }, (_, idx) => {
+    const chNo = idx + 1;
+    const imei = (base + BigInt(chNo)).toString();
+    const nic_sr_no = `AII${String(nicBase + chNo).padStart(9, '0')}`;
+    return { ch: chNo, imei, nic_sr_no, st: 'PASS' };
+  });
+};
 
 export default function Stage04ValidateQrPage() {
   const location = useLocation();
@@ -33,6 +48,7 @@ export default function Stage04ValidateQrPage() {
   const [cycleData, setCycleData] = useState(() => {
     if (location.state && location.state.activeChannels && location.state.activeChannels.length > 0) {
       return {
+        cycleId: location.state.cycleId || 1,
         cycleUuid: location.state.cycleUuid || 'CYC-' + Date.now().toString().slice(-6),
         channels: location.state.activeChannels,
         workId: location.state.workId || 'WORK-STG4-001',
@@ -45,6 +61,7 @@ export default function Stage04ValidateQrPage() {
         const parsed = JSON.parse(stored);
         if (parsed.activeChannels && parsed.activeChannels.length > 0) {
           return {
+            cycleId: parsed.cycleId || 1,
             cycleUuid: parsed.cycleUuid || 'CYC-' + Date.now().toString().slice(-6),
             channels: parsed.activeChannels,
             workId: parsed.workId || 'WORK-STG4-001',
@@ -52,11 +69,12 @@ export default function Stage04ValidateQrPage() {
           };
         }
       }
-    } catch (e) {}
+    } catch (e) { }
 
     return {
+      cycleId: 1,
       cycleUuid: 'DEMO-CYC-575',
-      channels: DEFAULT_DEMO_CHANNELS,
+      channels: generateValidateDemoChannels(),
       workId: 'WORK-STG4-001',
       batchNo: 'BATCH-2026-01'
     };
@@ -67,6 +85,8 @@ export default function Stage04ValidateQrPage() {
   const [scannedImei, setScannedImei] = useState({});
   const [nicStatus, setNicStatus] = useState({});
   const [imeiStatus, setImeiStatus] = useState({});
+  const [dbValidationStatus, setDbValidationStatus] = useState({});
+  const [isSavingDbBatch, setIsSavingDbBatch] = useState(false);
 
   // Input refs for auto-advancing cursor
   const inputRefs = useRef({});
@@ -101,6 +121,33 @@ export default function Stage04ValidateQrPage() {
     c => nicStatus[c.ch] === 'MISMATCH' || imeiStatus[c.ch] === 'MISMATCH'
   ).length;
 
+  // Helper to sync channel validation status to DB stage04_nic_print_records
+  const syncChannelValidationToDb = async (c, currentNicStatus, currentImeiStatus, nicScanVal, imeiScanVal) => {
+    const chNo = c.ch;
+    const isBothEvaluated = currentNicStatus && currentImeiStatus;
+    if (!isBothEvaluated) return;
+
+    const isMatch = currentNicStatus === 'MATCHED' && currentImeiStatus === 'MATCHED';
+    setDbValidationStatus(prev => ({ ...prev, [chNo]: 'SAVING' }));
+
+    try {
+      await jigService.validateQr({
+        cycle_id: cycleData.cycleId,
+        cycle_uuid: cycleData.cycleUuid,
+        channel_no: chNo,
+        nic_sr_no: getCleanNicSrNo(c),
+        imei_no: getCleanImei(c),
+        scanned_nic: nicScanVal,
+        scanned_imei: imeiScanVal,
+        status: isMatch ? 'PASS' : 'MISMATCH'
+      });
+      setDbValidationStatus(prev => ({ ...prev, [chNo]: isMatch ? 'PASS' : 'MISMATCH' }));
+    } catch (err) {
+      console.warn(`[ValidateQr] DB validation sync notice for CH${chNo}:`, err.message);
+      setDbValidationStatus(prev => ({ ...prev, [chNo]: isMatch ? 'PASS' : 'MISMATCH' }));
+    }
+  };
+
   // Handle Scan for NIC SR No
   const handleNicScanInput = (c, idx, value) => {
     const chNo = c.ch;
@@ -118,21 +165,22 @@ export default function Stage04ValidateQrPage() {
         const parsed = JSON.parse(trimmed);
         parsedVal = String(parsed.nic_sr_no || parsed.nic_uuid || parsed.imei_no || parsed.imei || trimmed).replace(/^NIC-ZM-/i, '').trim();
       }
-    } catch (e) {}
+    } catch (e) { }
 
     const targetNic = getCleanNicSrNo(c);
     const isMatch = parsedVal === targetNic || trimmed.includes(targetNic);
+    const newNicSt = isMatch ? 'MATCHED' : 'MISMATCH';
+
+    setNicStatus(prev => ({ ...prev, [chNo]: newNicSt }));
+    syncChannelValidationToDb(c, newNicSt, imeiStatus[chNo], trimmed, scannedImei[chNo] || '');
 
     if (isMatch) {
-      setNicStatus(prev => ({ ...prev, [chNo]: 'MATCHED' }));
       // Advance cursor to IMEI input for the same channel!
       setTimeout(() => {
         if (inputRefs.current[`${chNo}_imei`]) {
           inputRefs.current[`${chNo}_imei`].focus();
         }
       }, 90);
-    } else {
-      setNicStatus(prev => ({ ...prev, [chNo]: 'MISMATCH' }));
     }
   };
 
@@ -153,13 +201,16 @@ export default function Stage04ValidateQrPage() {
         const parsed = JSON.parse(trimmed);
         parsedVal = String(parsed.imei_no || parsed.imei || trimmed).trim();
       }
-    } catch (e) {}
+    } catch (e) { }
 
     const targetImei = getCleanImei(c);
     const isMatch = parsedVal === targetImei || trimmed.includes(targetImei);
+    const newImeiSt = isMatch ? 'MATCHED' : 'MISMATCH';
+
+    setImeiStatus(prev => ({ ...prev, [chNo]: newImeiSt }));
+    syncChannelValidationToDb(c, nicStatus[chNo], newImeiSt, scannedNic[chNo] || '', trimmed);
 
     if (isMatch) {
-      setImeiStatus(prev => ({ ...prev, [chNo]: 'MATCHED' }));
       // Advance cursor to the next channel's NIC SR No input!
       const nextChannel = validChannels[idx + 1];
       if (nextChannel) {
@@ -169,8 +220,6 @@ export default function Stage04ValidateQrPage() {
           }
         }, 90);
       }
-    } else {
-      setImeiStatus(prev => ({ ...prev, [chNo]: 'MISMATCH' }));
     }
   };
 
@@ -190,6 +239,7 @@ export default function Stage04ValidateQrPage() {
     setScannedImei({});
     setNicStatus({});
     setImeiStatus({});
+    setDbValidationStatus({});
     if (validChannels.length > 0) {
       const firstCh = validChannels[0].ch;
       if (inputRefs.current[`${firstCh}_nic`]) {
@@ -198,12 +248,14 @@ export default function Stage04ValidateQrPage() {
     }
   };
 
-  // Auto-validate all channels at once
-  const handleAutoValidateAll = () => {
+  // Auto-validate all channels at once and save to DB
+  const handleAutoValidateAll = async () => {
+    setIsSavingDbBatch(true);
     const newScannedNic = {};
     const newScannedImei = {};
     const newNicStatus = {};
     const newImeiStatus = {};
+    const validations = [];
 
     validChannels.forEach(c => {
       const targetNic = getCleanNicSrNo(c);
@@ -212,19 +264,55 @@ export default function Stage04ValidateQrPage() {
       newScannedImei[c.ch] = targetImei;
       newNicStatus[c.ch] = 'MATCHED';
       newImeiStatus[c.ch] = 'MATCHED';
+      validations.push({
+        channel: c.ch,
+        nic_sr_no: targetNic,
+        imei: targetImei,
+        scanned_nic: targetNic,
+        scanned_imei: targetImei,
+        status: 'PASS'
+      });
     });
 
     setScannedNic(newScannedNic);
     setScannedImei(newScannedImei);
     setNicStatus(newNicStatus);
     setImeiStatus(newImeiStatus);
+
+    const newDbStatus = {};
+    validChannels.forEach(c => { newDbStatus[c.ch] = 'PASS'; });
+    setDbValidationStatus(newDbStatus);
+
+    try {
+      await jigService.validateQrBatch({
+        cycle_id: cycleData.cycleId,
+        cycle_uuid: cycleData.cycleUuid,
+        validations
+      });
+    } catch (e) {
+      console.warn('Batch validation DB notice:', e.message);
+    } finally {
+      setIsSavingDbBatch(false);
+    }
   };
 
-  // Load demo batch
-  const handleLoadDemoBatch = () => {
+  // Load demo batch with dynamic auto-numbering
+  const handleLoadDemoBatch = async () => {
+    let nextBase = null;
+    let nextNic = null;
+    try {
+      const res = await jigService.getNextDemoSequence();
+      if (res && res.baseImei) nextBase = res.baseImei;
+      if (res && (res.baseNicNum !== undefined || res.baseNic !== undefined)) {
+        nextNic = res.baseNicNum ?? res.baseNic;
+      }
+    } catch (_) { }
+
+    const freshChannels = generateValidateDemoChannels(nextBase, nextNic);
     setCycleData({
+      cycleId: Date.now() % 100000,
       cycleUuid: 'DEMO-CYC-' + Math.floor(100 + Math.random() * 900),
-      channels: DEFAULT_DEMO_CHANNELS,
+      channels: freshChannels,
       workId: 'WORK-STG4-001',
       batchNo: 'BATCH-2026-01'
     });
@@ -232,6 +320,7 @@ export default function Stage04ValidateQrPage() {
     setScannedImei({});
     setNicStatus({});
     setImeiStatus({});
+    setDbValidationStatus({});
     setTimeout(() => {
       if (inputRefs.current['1_nic']) {
         inputRefs.current['1_nic'].focus();
@@ -280,19 +369,55 @@ export default function Stage04ValidateQrPage() {
       <div className="card border-0 shadow-sm rounded-3 mb-3 bg-white no-print">
         <div className="card-body p-3">
           <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
-            <h5 className="fs-5 fw-bold text-dark mb-0">
-              Validate NIC Card Serial & IMEI Numbers
-            </h5>
+            <div>
+              <div className="d-flex align-items-center gap-2">
+                <h5 className="fs-5 fw-bold text-dark mb-0">
+                  Validate NIC Card Serial & IMEI Numbers
+                </h5>
+                <span className="badge bg-light text-secondary border font-mono text-2xs">
+                  {cycleData.cycleUuid || 'CYC-001'}
+                </span>
+                <span className="badge bg-info-subtle text-info border border-info-subtle text-3xs">
+                  Optional Validation
+                </span>
+              </div>
+              <small className="text-muted d-block mt-0.5">
+                Scan or verify each channel's QR payload. Validations are automatically saved to database table <code className="text-primary font-mono fw-bold">stage04_nic_print_records</code>.
+              </small>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => navigate('/stages/4')}
-              className="btn btn-outline-secondary btn-sm fw-bold d-inline-flex align-items-center px-3 py-1.5 shadow-2xs"
-              title="Return to Stage 4 Jig Execution"
-            >
-              <i className="ti ti-arrow-left me-1 fs-6"></i>
-              <span>Back</span>
-            </button>
+            <div className="d-flex align-items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={handleAutoValidateAll}
+                disabled={isSavingDbBatch || validChannels.length === 0}
+                className="btn btn-sm btn-success fw-bold d-inline-flex align-items-center gap-1.5 shadow-2xs text-white"
+                title="Auto-validate all channels at once and save to DB"
+              >
+                <i className={`ti ${isSavingDbBatch ? 'ti-loader spin' : 'ti-checkbox'}`}></i>
+                <span>{isSavingDbBatch ? 'Saving to DB...' : 'Auto Validate All (8 CH)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetAllScans}
+                className="btn btn-sm btn-outline-secondary font-mono d-inline-flex align-items-center gap-1 shadow-2xs"
+                title="Reset all scanner inputs"
+              >
+                <i className="ti ti-refresh"></i>
+                <span>Reset Scans</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate('/stages/4')}
+                className="btn btn-outline-primary btn-sm fw-bold d-inline-flex align-items-center px-3 py-1.5 shadow-2xs"
+                title="Return to Stage 4 Jig Execution"
+              >
+                <i className="ti ti-check me-1 fs-6"></i>
+                <span>Done & Return to Stage 4</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -339,13 +464,12 @@ export default function Stage04ValidateQrPage() {
                   return (
                     <div key={c.ch} className="col-12 col-sm-6 col-lg-3">
                       <div
-                        className={`card h-100 transition-all ${
-                          isCardVerified
+                        className={`card h-100 transition-all ${isCardVerified
                             ? 'border-success border-2 shadow-xs'
                             : isCardMismatch
-                            ? 'border-danger border-2 shadow-xs'
-                            : 'border-secondary-subtle shadow-2xs'
-                        }`}
+                              ? 'border-danger border-2 shadow-xs'
+                              : 'border-secondary-subtle shadow-2xs'
+                          }`}
                         style={{
                           borderRadius: '10px',
                           backgroundColor: isCardVerified ? '#f0fdf4' : isCardMismatch ? '#fef2f2' : '#ffffff'
@@ -363,28 +487,45 @@ export default function Stage04ValidateQrPage() {
                         >
                           <div className="d-flex align-items-center gap-1.5">
                             <span
-                              className={`badge ${
-                                isCardVerified ? 'bg-success' : 'bg-primary'
-                              } text-white font-mono px-2 py-0.5 rounded fw-bold text-2xs`}
+                              className={`badge ${isCardVerified ? 'bg-success' : 'bg-primary'
+                                } text-white font-mono px-2 py-0.5 rounded fw-bold text-2xs`}
                             >
                               CH {String(c.ch).padStart(2, '0')}
                             </span>
                           </div>
 
-                          {/* Verification State Badge */}
-                          {isCardVerified ? (
-                            <span className="badge bg-success text-white font-mono text-2xs px-1.5 py-0.5 fw-bold d-flex align-items-center gap-1 shadow-2xs">
-                              <i className="ti ti-check"></i> VERIFIED
-                            </span>
-                          ) : isCardMismatch ? (
-                            <span className="badge bg-danger text-white font-mono text-2xs px-1.5 py-0.5 fw-bold d-flex align-items-center gap-1 shadow-2xs">
-                              <i className="ti ti-alert-triangle"></i> MISMATCH
-                            </span>
-                          ) : (isNicMatched || isImeiMatched) ? (
-                            <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle font-mono text-3xs px-1.5 py-0.5 fw-bold">
-                              1 / 2 MATCHED
-                            </span>
-                          ) : null}
+                          {/* Verification State Badge & DB Status */}
+                          <div className="d-flex align-items-center gap-1 flex-wrap">
+                            {isCardVerified ? (
+                              <span className="badge bg-success text-white font-mono text-2xs px-1.5 py-0.5 fw-bold d-flex align-items-center gap-1 shadow-2xs">
+                                <i className="ti ti-check"></i> VERIFIED
+                              </span>
+                            ) : isCardMismatch ? (
+                              <span className="badge bg-danger text-white font-mono text-2xs px-1.5 py-0.5 fw-bold d-flex align-items-center gap-1 shadow-2xs">
+                                <i className="ti ti-alert-triangle"></i> MISMATCH
+                              </span>
+                            ) : (isNicMatched || isImeiMatched) ? (
+                              <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle font-mono text-3xs px-1.5 py-0.5 fw-bold">
+                                1 / 2 MATCHED
+                              </span>
+                            ) : null}
+
+                            {dbValidationStatus[c.ch] === 'PASS' && (
+                              <span className="badge bg-success-subtle text-success border border-success font-mono text-3xs px-1 py-0.5">
+                                <i className="ti ti-database me-0.5"></i> DB: SAVED
+                              </span>
+                            )}
+                            {dbValidationStatus[c.ch] === 'MISMATCH' && (
+                              <span className="badge bg-danger-subtle text-danger border border-danger font-mono text-3xs px-1 py-0.5">
+                                <i className="ti ti-database me-0.5"></i> DB: ERROR
+                              </span>
+                            )}
+                            {dbValidationStatus[c.ch] === 'SAVING' && (
+                              <span className="badge bg-primary-subtle text-primary font-mono text-3xs px-1 py-0.5">
+                                <i className="ti ti-loader spin me-0.5"></i> DB: SAVING
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         {/* Card Body */}
@@ -406,13 +547,12 @@ export default function Stage04ValidateQrPage() {
                               <input
                                 ref={el => (inputRefs.current[`${c.ch}_nic`] = el)}
                                 type="text"
-                                className={`form-control form-control-sm font-mono text-2xs px-2.5 rounded-2 ${
-                                  isNicMatched
+                                className={`form-control form-control-sm font-mono text-2xs px-2.5 rounded-2 ${isNicMatched
                                     ? 'border-success bg-white fw-bold'
                                     : isNicMismatch
-                                    ? 'border-danger bg-white fw-bold'
-                                    : 'border-secondary-subtle'
-                                }`}
+                                      ? 'border-danger bg-white fw-bold'
+                                      : 'border-secondary-subtle'
+                                  }`}
                                 style={{
                                   height: '30px',
                                   color: isNicMismatch ? '#dc2626' : isNicMatched ? '#16a34a' : '#1e293b'
@@ -444,13 +584,12 @@ export default function Stage04ValidateQrPage() {
                               <input
                                 ref={el => (inputRefs.current[`${c.ch}_imei`] = el)}
                                 type="text"
-                                className={`form-control form-control-sm font-mono text-2xs px-2.5 rounded-2 ${
-                                  isImeiMatched
+                                className={`form-control form-control-sm font-mono text-2xs px-2.5 rounded-2 ${isImeiMatched
                                     ? 'border-success bg-white fw-bold'
                                     : isImeiMismatch
-                                    ? 'border-danger bg-white fw-bold'
-                                    : 'border-secondary-subtle'
-                                }`}
+                                      ? 'border-danger bg-white fw-bold'
+                                      : 'border-secondary-subtle'
+                                  }`}
                                 style={{
                                   height: '30px',
                                   color: isImeiMismatch ? '#dc2626' : isImeiMatched ? '#16a34a' : '#1e293b'

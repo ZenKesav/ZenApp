@@ -85,6 +85,34 @@ const Stage04Service = {
     return await Stage04Model.checkDuplicateImeis(imeiList);
   },
 
+  /**
+   * Mark channels as PRINTED in DB stage04_nic_print_records
+   */
+  async markPrinted(cycleId, cycleUuid, channels = [], operatorId = null) {
+    return await Stage04Model.markPrinted(cycleId, cycleUuid, channels, operatorId);
+  },
+
+  /**
+   * Update single channel QR validation in DB
+   */
+  async updateQrValidation(validationData = {}) {
+    return await Stage04Model.updateQrValidation(validationData);
+  },
+
+  /**
+   * Update batch QR validation for multiple channels in DB
+   */
+  async updateBatchQrValidation(batchData = {}) {
+    return await Stage04Model.updateBatchQrValidation(batchData);
+  },
+
+  /**
+   * Get next dynamic numeric sequence for demo telemetry
+   */
+  async getNextDemoSequence() {
+    return await Stage04Model.getNextDemoSequence();
+  },
+
 
   /**
    * Get all saved Jig test records with cycle, channel, IMEI & user info
