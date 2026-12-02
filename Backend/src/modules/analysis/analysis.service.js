@@ -3,7 +3,7 @@ const { query } = require('../../core/database/connection');
 const AnalysisService = {
 
   async getProductionReport({ start_date, end_date, stage_id, status } = {}) {
-    let sql = `SELECT sr.*, m.batch_no, m.model FROM stage_results sr LEFT JOIN meters m ON sr.meter_no = m.meter_no`;
+    let sql = `SELECT sr.*, m.batch_no, m.meter_model AS model FROM stage_results sr LEFT JOIN meter_mapping m ON (sr.meter_no = m.pcb_serial_no OR sr.meter_no = m.meter_serial_no)`;
     let params = [];
     let conds = [];
 
@@ -143,13 +143,59 @@ const AnalysisService = {
         }
       }
 
+      let stage8Results = [];
+      if (stageId === 'ALL' || parseInt(stageId, 10) === 8) {
+        try {
+          let s8Sql = `SELECT r.id, r.meter_serial_no as meter_no, 8 as stage_id, r.test_status as status, r.operator_id, r.created_at
+                       FROM stage08_pvc_seal_records r
+                       LEFT JOIN users u ON (r.operator_id = u.employee_id OR r.operator_id = u.user_name OR r.operator_id = u.name)
+                       WHERE 1=1`;
+          let s8Params = [];
+          if (operatorId && operatorId !== 'ALL') {
+            s8Sql += ` AND (LOWER(COALESCE(r.operator_id, '')) = LOWER(?) OR LOWER(COALESCE(u.employee_id, '')) = LOWER(?) OR LOWER(COALESCE(u.user_name, '')) = LOWER(?) OR LOWER(COALESCE(u.name, '')) = LOWER(?))`;
+            s8Params.push(operatorId, operatorId, operatorId, operatorId);
+          }
+          s8Sql += ` ORDER BY r.id DESC LIMIT 1000`;
+          stage8Results = (await query.all(s8Sql, s8Params)) || [];
+        } catch (e) {
+          stage8Results = [];
+        }
+      }
+
+      let stage9Results = [];
+      if (stageId === 'ALL' || parseInt(stageId, 10) === 9) {
+        try {
+          let s9Sql = `SELECT r.id, r.meter_serial_no as meter_no, COALESCE(r.stage_id, 9) as stage_id, r.status, r.print, r.print_at, r.operator_id, r.created_at
+                       FROM stage09_meter_records r
+                       LEFT JOIN users u ON (r.operator_id = u.employee_id OR r.operator_id = u.user_name OR r.operator_id = u.name)
+                       WHERE 1=1`;
+          let s9Params = [];
+          if (operatorId && operatorId !== 'ALL') {
+            s9Sql += ` AND (LOWER(COALESCE(r.operator_id, '')) = LOWER(?) OR LOWER(COALESCE(u.employee_id, '')) = LOWER(?) OR LOWER(COALESCE(u.user_name, '')) = LOWER(?) OR LOWER(COALESCE(u.name, '')) = LOWER(?))`;
+            s9Params.push(operatorId, operatorId, operatorId, operatorId);
+          }
+          s9Sql += ` ORDER BY r.id DESC LIMIT 1000`;
+          stage9Results = (await query.all(s9Sql, s9Params)) || [];
+        } catch (e) {
+          stage9Results = [];
+        }
+      }
+
       const stageMap = {};
       availableStages.forEach(s => {
         stageMap[s.stage_id] = s.stage_name;
       });
 
+      const excludeStage8 = (stageId === 'ALL' || parseInt(stageId, 10) === 8);
+      const excludeStage9 = (stageId === 'ALL' || parseInt(stageId, 10) === 9);
+      const filteredDbResults = dbResults.filter(r => {
+        const sId = Number(r.stage_id);
+        if (excludeStage8 && sId === 8) return false;
+        if (excludeStage9 && sId === 9) return false;
+        return true;
+      });
       const allRecords = [
-        ...dbResults.map(r => ({
+        ...filteredDbResults.map(r => ({
           id: `sr-${r.id}`,
           raw_id: r.id,
           meter_no: r.meter_no || `MTR-${r.id}`,
@@ -173,7 +219,34 @@ const AnalysisService = {
           status: (r.status || 'PASS').toUpperCase(),
           operator_id: r.operator_id || '',
           created_at: r.created_at ? new Date(r.created_at) : new Date()
-        }))
+        })),
+        ...stage8Results.map(r => ({
+          id: `s8-${r.id}`,
+          raw_id: r.id,
+          is_stage8_record: true,
+          meter_no: r.meter_no || `S8-${r.id}`,
+          stage_id: 8,
+          stage_name: stageMap[8] || 'Stage 08: PVC Seal (Tag)',
+          status: (r.status || 'PASS').toUpperCase(),
+          operator_id: r.operator_id || '',
+          created_at: r.created_at ? new Date(r.created_at) : new Date()
+        })),
+        ...stage9Results.map(r => {
+          const isPrinted = String(r.print || '').trim().toLowerCase() === 'printed';
+          const resolvedStageId = Number(r.stage_id) || 9;
+          return {
+            id: `s9-${r.id}`,
+            raw_id: r.id,
+            is_stage9_record: true,
+            is_printed: isPrinted,
+            meter_no: r.meter_no || `S9-${r.id}`,
+            stage_id: resolvedStageId,
+            stage_name: stageMap[resolvedStageId] || 'Stage 09: Meter Box Body Print',
+            status: (r.status || 'PASS').toUpperCase(),
+            operator_id: r.operator_id || '',
+            created_at: r.created_at ? new Date(r.created_at) : new Date()
+          };
+        })
       ];
 
       allRecords.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -202,7 +275,8 @@ const AnalysisService = {
       });
 
       const totalExecutions = timeframeRecords.length;
-      const passedCount = timeframeRecords.filter(r => r.status === 'PASS' || r.status === 'PASSED').length;
+      const passedCount = timeframeRecords.filter(r => r.status === 'PASS' || r.status === 'PASSED' || r.status === 'VERIFIED').length;
+      const duplicateCount = timeframeRecords.filter(r => r.status === 'DUPLICATE').length;
       const failedCount = timeframeRecords.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length;
       const holdCount = timeframeRecords.filter(r => r.status === 'HOLD' || r.status === 'PENDING').length;
       const yieldPercentage = totalExecutions > 0 ? parseFloat(((passedCount / totalExecutions) * 100).toFixed(1)) : 100.0;
@@ -219,34 +293,52 @@ const AnalysisService = {
         qrValidatedCount: tfJigRecords.filter(r => r.is_qr_validated).length
       };
 
-      const summary = {
-        totalExecutions,
-        passedCount,
-        failedCount,
-        holdCount,
-        yieldPercentage,
-        avgCycleTimeSec,
-        distinctMeters,
-        stage4: stage4Summary
+      const tfStage8Records = timeframeRecords.filter(r => Number(r.stage_id) === 8);
+      const s8Total = tfStage8Records.length;
+      const s8Pass = tfStage8Records.filter(r => r.status === 'PASS' || r.status === 'PASSED' || r.status === 'VERIFIED').length;
+      const s8Fail = tfStage8Records.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length;
+      const s8Duplicate = tfStage8Records.filter(r => r.status === 'DUPLICATE').length;
+      const stage8Summary = { totalCount: s8Total, passCount: s8Pass, failCount: s8Fail, duplicateCount: s8Duplicate, passRate: s8Total > 0 ? parseFloat(((s8Pass / s8Total) * 100).toFixed(1)) : 100.0 };
+
+      const tfStage9Records = timeframeRecords.filter(r => Number(r.stage_id) === 9);
+      const s9Total = tfStage9Records.length;
+      const s9Pass = tfStage9Records.filter(r => r.status === 'PASS' || r.status === 'PASSED' || r.status === 'VERIFIED').length;
+      const s9Fail = tfStage9Records.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length;
+      const s9Printed = tfStage9Records.filter(r => r.is_printed).length;
+      const s9PendingPrint = tfStage9Records.filter(r => !r.is_printed && r.status !== 'FAIL' && r.status !== 'FAILED' && r.status !== 'REJECTED').length;
+      const stage9Summary = {
+        totalCount: s9Total,
+        passCount: s9Pass,
+        failCount: s9Fail,
+        printedCount: s9Printed,
+        pendingPrintCount: s9PendingPrint,
+        passRate: s9Total > 0 ? parseFloat(((s9Pass / s9Total) * 100).toFixed(1)) : 100.0
       };
+
+      const summary = { totalExecutions, passedCount, failedCount, duplicateCount, holdCount, yieldPercentage, avgCycleTimeSec, distinctMeters, stage4: stage4Summary, stage8: stage8Summary, stage9: stage9Summary };
 
       const buildSlotMetrics = (label, slotRecords) => {
         const tot = slotRecords.length;
-        const pass = slotRecords.filter(r => r.status === 'PASS' || r.status === 'PASSED').length;
+        const pass = slotRecords.filter(r => r.status === 'PASS' || r.status === 'PASSED' || r.status === 'VERIFIED').length;
+        const dup = slotRecords.filter(r => r.status === 'DUPLICATE').length;
         const fail = slotRecords.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length;
         const jigSlot = slotRecords.filter(r => r.is_jig_channel);
+        const s9Slot = slotRecords.filter(r => Number(r.stage_id) === 9);
         return {
           label,
           total: tot,
           passed: pass,
           failed: fail,
+          duplicate: dup,
           yieldPct: tot > 0 ? parseFloat(((pass / tot) * 100).toFixed(1)) : 100,
           cycles: new Set(jigSlot.map(r => r.cycle_id || r.raw_id)).size,
           channels: jigSlot.length,
           channelPassed: jigSlot.filter(r => r.status === 'PASS' || r.status === 'PASSED').length,
           channelFailed: jigSlot.filter(r => r.status === 'FAIL' || r.status === 'FAILED' || r.status === 'REJECTED').length,
           printed: jigSlot.filter(r => r.is_printed).length,
-          qrValidated: jigSlot.filter(r => r.is_qr_validated).length
+          qrValidated: jigSlot.filter(r => r.is_qr_validated).length,
+          s9Printed: s9Slot.filter(r => r.is_printed).length,
+          s9PendingPrint: s9Slot.filter(r => !r.is_printed && r.status !== 'FAIL' && r.status !== 'FAILED' && r.status !== 'REJECTED').length
         };
       };
 

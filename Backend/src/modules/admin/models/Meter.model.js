@@ -3,18 +3,20 @@ const { query } = require('../../../core/database/connection');
 const MeterModel = {
 
   async findAll({ search, status, current_stage }) {
-    let sql = `SELECT * FROM meters`;
+    let sql = `SELECT id, pcb_serial_no AS meter_no, COALESCE(meter_serial_no, pcb_serial_no) AS serial_no,
+                      batch_no, meter_model AS model, current_stage, overall_status AS status, created_at, updated_at
+               FROM meter_mapping`;
     let params = [];
     let conditions = [];
 
     if (search && search.trim()) {
       const q = `%${search.trim()}%`;
-      conditions.push(`(meter_no ILIKE ? OR batch_no ILIKE ? OR model ILIKE ?)`);
-      params.push(q, q, q);
+      conditions.push(`(pcb_serial_no ILIKE ? OR meter_serial_no ILIKE ? OR batch_no ILIKE ? OR meter_model ILIKE ?)`);
+      params.push(q, q, q, q);
     }
 
     if (status && status.trim()) {
-      conditions.push(`status = ?`);
+      conditions.push(`overall_status = ?`);
       params.push(status.trim());
     }
 
@@ -33,15 +35,24 @@ const MeterModel = {
 
 
   async findByMeterNo(meterNo) {
-    return await query.get(`SELECT * FROM meters WHERE meter_no = ?`, [meterNo]);
+    return await query.get(
+      `SELECT id, pcb_serial_no AS meter_no, COALESCE(meter_serial_no, pcb_serial_no) AS serial_no,
+              batch_no, meter_model AS model, current_stage, overall_status AS status, created_at, updated_at
+       FROM meter_mapping
+       WHERE pcb_serial_no = ? OR meter_serial_no = ?
+       LIMIT 1`,
+      [meterNo, meterNo]
+    );
   },
 
 
   async createMeter(meterData) {
     const res = await query.run(
-      `INSERT INTO meters (meter_no, batch_no, model, current_stage, status) VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO meter_mapping (pcb_serial_no, meter_serial_no, batch_no, meter_model, current_stage, overall_status)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       [
         meterData.meter_no,
+        meterData.serial_no || meterData.meter_no,
         meterData.batch_no || 'BATCH-2026-01',
         meterData.model || 'SMART-SINGLE-PHASE',
         meterData.current_stage || 1,
@@ -53,7 +64,14 @@ const MeterModel = {
 
 
   async getTraceability(meterNo) {
-    const meter = await query.get(`SELECT * FROM meters WHERE meter_no = ?`, [meterNo]);
+    const meter = await query.get(
+      `SELECT id, pcb_serial_no AS meter_no, COALESCE(meter_serial_no, pcb_serial_no) AS serial_no,
+              batch_no, meter_model AS model, current_stage, overall_status AS status, created_at, updated_at
+       FROM meter_mapping
+       WHERE pcb_serial_no = ? OR meter_serial_no = ?
+       LIMIT 1`,
+      [meterNo, meterNo]
+    );
     if (!meter) return null;
 
     const testSessions = await query.all(
@@ -67,8 +85,8 @@ const MeterModel = {
     );
 
     const qcInspections = await query.all(
-      `SELECT * FROM qc_inspections WHERE meter_no = ? ORDER BY id ASC`,
-      [meterNo]
+      `SELECT * FROM qc_tests WHERE meter_no = ? OR serial_no = ? ORDER BY id ASC`,
+      [meterNo, meterNo]
     );
 
     return {

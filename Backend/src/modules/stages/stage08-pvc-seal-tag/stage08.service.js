@@ -287,22 +287,23 @@ const Stage08Service = {
     const pvcSealLeft = meterLeftSeal1 || hologramSeal1 || seals.seal_barcode || null;
     const pvcSealRight = meterRightSeal1 || modemSeal || null;
 
-    // 0. Ensure meter exists in meters table
+    // 0. Ensure meter exists in meter_mapping table
     if (meterSerial) {
       try {
         const existingMeter = await query.get(
-          `SELECT id FROM meters WHERE meter_no = ? OR serial_no = ? LIMIT 1`,
+          `SELECT id FROM meter_mapping WHERE pcb_serial_no = ? OR meter_serial_no = ? LIMIT 1`,
           [meterSerial, meterSerial]
         );
         if (!existingMeter) {
           await query.run(
-            `INSERT INTO meters (meter_no, serial_no, batch_no, current_stage, status, created_at, updated_at)
-             VALUES (?, ?, ?, 8, 'IN_PRODUCTION', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+            `INSERT INTO meter_mapping (pcb_serial_no, meter_serial_no, batch_no, current_stage, overall_status, created_at, updated_at)
+             VALUES (?, ?, ?, 8, 'IN_PRODUCTION', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+             ON CONFLICT (pcb_serial_no) DO NOTHING`,
             [meterSerial, meterSerial, formId || 'BATCH-STG08']
           );
         }
       } catch (mErr) {
-        console.warn('[Stage08] meters table ensure error:', mErr.message);
+        console.warn('[Stage08] meter_mapping table ensure error:', mErr.message);
       }
     }
 

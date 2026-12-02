@@ -34,7 +34,12 @@ const STAGE_NAMES = {
 const StageEngineService = {
 
   async validateStageTransition(meterNo, targetStageId, options = {}) {
-    let meter = await query.get(`SELECT * FROM meters WHERE meter_no = ?`, [meterNo]);
+    let meter = await query.get(
+      `SELECT id, pcb_serial_no AS meter_no, COALESCE(meter_serial_no, pcb_serial_no) AS serial_no,
+              batch_no, meter_model AS model, current_stage, overall_status AS status, created_at, updated_at
+       FROM meter_mapping WHERE pcb_serial_no = ? OR meter_serial_no = ? LIMIT 1`,
+      [meterNo, meterNo]
+    );
     const numStageId = Number(targetStageId);
 
     if (!meter) {
@@ -47,10 +52,15 @@ const StageEngineService = {
         try {
           const batch = options.batch_no || 'BATCH-2026-02';
           await query.run(
-            `INSERT INTO meters (meter_no, serial_no, batch_no, current_stage, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'IN_PRODUCTION', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+            `INSERT INTO meter_mapping (pcb_serial_no, meter_serial_no, batch_no, current_stage, overall_status, created_at, updated_at) VALUES (?, ?, ?, ?, 'IN_PRODUCTION', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
             [meterNo, meterNo, batch, numStageId]
           );
-          meter = await query.get(`SELECT * FROM meters WHERE meter_no = ?`, [meterNo]);
+          meter = await query.get(
+            `SELECT id, pcb_serial_no AS meter_no, COALESCE(meter_serial_no, pcb_serial_no) AS serial_no,
+                    batch_no, meter_model AS model, current_stage, overall_status AS status, created_at, updated_at
+             FROM meter_mapping WHERE pcb_serial_no = ? OR meter_serial_no = ? LIMIT 1`,
+            [meterNo, meterNo]
+          );
         } catch (_) { }
         return { 
           valid: true, 
@@ -93,14 +103,24 @@ const StageEngineService = {
     }
 
     // Ensure meter exists in meters table
-    let meter = await query.get(`SELECT * FROM meters WHERE meter_no = ?`, [meterNo]);
+    let meter = await query.get(
+      `SELECT id, pcb_serial_no AS meter_no, COALESCE(meter_serial_no, pcb_serial_no) AS serial_no,
+              batch_no, meter_model AS model, current_stage, overall_status AS status, created_at, updated_at
+       FROM meter_mapping WHERE pcb_serial_no = ? OR meter_serial_no = ? LIMIT 1`,
+      [meterNo, meterNo]
+    );
     if (!meter) {
       const batch = options.batch_no || 'BATCH-2026-02';
       await query.run(
-        `INSERT INTO meters (meter_no, serial_no, batch_no, current_stage, status, created_at, updated_at) VALUES (?, ?, ?, 1, 'IN_PRODUCTION', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        `INSERT INTO meter_mapping (pcb_serial_no, meter_serial_no, batch_no, current_stage, overall_status, created_at, updated_at) VALUES (?, ?, ?, 1, 'IN_PRODUCTION', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
         [meterNo, meterNo, batch]
       );
-      meter = await query.get(`SELECT * FROM meters WHERE meter_no = ?`, [meterNo]);
+      meter = await query.get(
+        `SELECT id, pcb_serial_no AS meter_no, COALESCE(meter_serial_no, pcb_serial_no) AS serial_no,
+                batch_no, meter_model AS model, current_stage, overall_status AS status, created_at, updated_at
+         FROM meter_mapping WHERE pcb_serial_no = ? OR meter_serial_no = ? LIMIT 1`,
+        [meterNo, meterNo]
+      );
     }
 
     const sessionId = `TS-${uuidv4().slice(0, 8)}`;
@@ -164,8 +184,8 @@ const StageEngineService = {
     }
 
     await query.run(
-      `UPDATE meters SET current_stage = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE meter_no = ?`,
-      [newCurrentStage, newMeterStatus, meterNo]
+      `UPDATE meter_mapping SET current_stage = ?, overall_status = ?, updated_at = CURRENT_TIMESTAMP WHERE pcb_serial_no = ? OR meter_serial_no = ?`,
+      [newCurrentStage, newMeterStatus, meterNo, meterNo]
     );
 
     await redisClient.del(`meter:${meterNo}`);
@@ -234,7 +254,12 @@ const StageEngineService = {
   async getMeterStatus(meterNo, stageId) {
     const numStageId = Number(stageId);
     try {
-      const meter = await query.get(`SELECT * FROM meters WHERE meter_no = ?`, [meterNo]);
+      const meter = await query.get(
+        `SELECT id, pcb_serial_no AS meter_no, COALESCE(meter_serial_no, pcb_serial_no) AS serial_no,
+                batch_no, meter_model AS model, current_stage, overall_status AS status, created_at, updated_at
+         FROM meter_mapping WHERE pcb_serial_no = ? OR meter_serial_no = ? LIMIT 1`,
+        [meterNo, meterNo]
+      );
       const lastResult = await query.get(
         `SELECT * FROM stage_results WHERE meter_no = ? AND stage_id = ? ORDER BY id DESC LIMIT 1`,
         [meterNo, numStageId]

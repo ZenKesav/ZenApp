@@ -5,21 +5,26 @@ const QcInspectionModel = {
 
   async getQueue() {
     return await query.all(
-      `SELECT * FROM meters WHERE current_stage > 11 AND status != 'REJECTED' ORDER BY id ASC`
+      `SELECT id, pcb_serial_no AS meter_no, COALESCE(meter_serial_no, pcb_serial_no) AS serial_no,
+              batch_no, meter_model AS model, current_stage, overall_status AS status, created_at, updated_at
+       FROM meter_mapping
+       WHERE current_stage > 11 AND overall_status != 'REJECTED'
+       ORDER BY id ASC`
     );
   },
 
 
   async inspect(meterNo, inspectorId, status, remarks = '') {
     const res = await query.run(
-      `INSERT INTO qc_inspections (meter_no, inspector_id, status, remarks) VALUES (?, ?, ?, ?)`,
-      [meterNo, inspectorId, status, remarks]
+      `INSERT INTO qc_tests (qc_id, qc_name, stage_id, stage_name, meter_no, serial_no, status, remarks) VALUES (?, ?, 0, 'QC Inspection', ?, ?, ?, ?)`,
+      [inspectorId || 'QC001', inspectorId || 'QC001', meterNo, meterNo, status, remarks]
+
     );
 
     const newMeterStatus = (status === 'PASS' || status === 'PASSED') ? 'PASSED' : 'REJECTED';
     await query.run(
-      `UPDATE meters SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE meter_no = ?`,
-      [newMeterStatus, meterNo]
+      `UPDATE meter_mapping SET overall_status = ?, qc_status = ?, updated_at = CURRENT_TIMESTAMP WHERE pcb_serial_no = ? OR meter_serial_no = ?`,
+      [newMeterStatus, status, meterNo, meterNo]
     );
 
     return res.id;

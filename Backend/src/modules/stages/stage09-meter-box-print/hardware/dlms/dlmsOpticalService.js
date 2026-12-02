@@ -1625,20 +1625,20 @@ class DlmsOpticalService {
         );
         saved = updateRes.rows[0];
 
-        // Also update meters table
+        // Also update meter_mapping table
         if (resolvedStageId) {
           await client.query(`SAVEPOINT sp_meters_upd`);
           try {
             await client.query(
-              `UPDATE meters 
-               SET meter_no = $1, serial_no = $1, batch_no = $2, current_stage = COALESCE($3, current_stage), updated_at = CURRENT_TIMESTAMP
-               WHERE serial_no = $4 OR serial_no = $1`,
+              `UPDATE meter_mapping 
+               SET meter_serial_no = $1, batch_no = $2, current_stage = COALESCE($3, current_stage), updated_at = CURRENT_TIMESTAMP
+               WHERE meter_serial_no = $4 OR pcb_serial_no = $4 OR meter_serial_no = $1 OR pcb_serial_no = $1`,
               [cleanSerial, effectiveWorkId, resolvedStageId, oldSerial]
             );
             await client.query(`RELEASE SAVEPOINT sp_meters_upd`);
           } catch (mErr) {
             await client.query(`ROLLBACK TO SAVEPOINT sp_meters_upd`);
-            logger.warn('[DlmsOpticalService] Notice updating meters on update:', mErr.message);
+            logger.warn('[DlmsOpticalService] Notice updating meter_mapping on update:', mErr.message);
           }
         }
       } else {
@@ -1675,21 +1675,21 @@ class DlmsOpticalService {
 
         saved = insertRes.rows[0];
 
-        // 3. Update meters table with dynamic stage_id
+        // 3. Update meter_mapping table with dynamic stage_id
         if (resolvedStageId) {
           await client.query(`SAVEPOINT sp_meters`);
           try {
             await client.query(
-              `INSERT INTO meters (meter_no, serial_no, batch_no, current_stage, status, updated_at)
+              `INSERT INTO meter_mapping (pcb_serial_no, meter_serial_no, batch_no, current_stage, overall_status, updated_at)
                VALUES ($1, $1, $2, $3, 'IN_PRODUCTION', CURRENT_TIMESTAMP)
-               ON CONFLICT (serial_no) 
-               DO UPDATE SET current_stage = $3, updated_at = CURRENT_TIMESTAMP`,
+               ON CONFLICT (pcb_serial_no) 
+               DO UPDATE SET meter_serial_no = EXCLUDED.meter_serial_no, current_stage = $3, updated_at = CURRENT_TIMESTAMP`,
               [cleanSerial, effectiveWorkId, resolvedStageId]
             );
             await client.query(`RELEASE SAVEPOINT sp_meters`);
           } catch (mErr) {
             await client.query(`ROLLBACK TO SAVEPOINT sp_meters`);
-            logger.warn('[DlmsOpticalService] Notice updating meters:', mErr.message);
+            logger.warn('[DlmsOpticalService] Notice updating meter_mapping:', mErr.message);
           }
         }
       }
@@ -1907,16 +1907,16 @@ class DlmsOpticalService {
 
       const updated = updateRes.rows[0];
 
-      // Update meters table
+      // Update meter_mapping table
       try {
         await client.query(
-          `UPDATE meters
-           SET meter_no = $1, serial_no = $1, batch_no = $2, current_stage = $3, updated_at = CURRENT_TIMESTAMP
-           WHERE serial_no = $4 OR serial_no = $1`,
+          `UPDATE meter_mapping
+           SET meter_serial_no = $1, batch_no = $2, current_stage = $3, updated_at = CURRENT_TIMESTAMP
+           WHERE meter_serial_no = $4 OR pcb_serial_no = $4 OR meter_serial_no = $1 OR pcb_serial_no = $1`,
           [cleanSerial, effectiveWorkId, resolvedStageId, current.meter_serial_no]
         );
       } catch (mErr) {
-        logger.warn('[DlmsOpticalService] Notice updating meters on updateMeterRecordInDb:', mErr.message);
+        logger.warn('[DlmsOpticalService] Notice updating meter_mapping on updateMeterRecordInDb:', mErr.message);
       }
 
       await client.query('COMMIT');

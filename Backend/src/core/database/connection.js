@@ -154,18 +154,6 @@ async function initDatabase() {
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
 
-      CREATE TABLE IF NOT EXISTS meters (
-        id SERIAL PRIMARY KEY,
-        meter_no VARCHAR(50) UNIQUE NOT NULL,
-        serial_no VARCHAR(100) UNIQUE NOT NULL,
-        batch_no VARCHAR(100) NOT NULL,
-        model VARCHAR(100) DEFAULT 'ZM-3000-SMART',
-        current_stage INT DEFAULT 1,
-        status VARCHAR(50) DEFAULT 'IN_PRODUCTION',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      );
-
       CREATE TABLE IF NOT EXISTS stage_assignments (
         id SERIAL PRIMARY KEY,
         user_id INT NOT NULL,
@@ -198,16 +186,6 @@ async function initDatabase() {
         measurements TEXT,
         hardware_logs TEXT,
         operator_id VARCHAR(50) NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      );
-
-      CREATE TABLE IF NOT EXISTS qc_inspections (
-        id SERIAL PRIMARY KEY,
-        meter_no VARCHAR(50) NOT NULL,
-        inspector_id VARCHAR(50) NOT NULL,
-        status VARCHAR(50) NOT NULL,
-        remarks TEXT,
-        inspection_data TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
 

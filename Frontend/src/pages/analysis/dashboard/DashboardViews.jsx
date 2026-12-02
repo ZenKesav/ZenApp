@@ -24,7 +24,13 @@ import TopProductsCard from '../../../components/analysis/cards/TopProductsCard'
 import RecentSalesCard from '../../../components/analysis/cards/RecentSalesCard';
 import SalesPurchaseChart from '../../../components/analysis/charts/SalesPurchaseChart';
 import CustomerOverviewChart from '../../../components/analysis/charts/CustomerOverviewChart';
-import { OperatorTrendChart, OperatorStageDistributionChart, Stage4AreaOverviewChart } from '../../../components/analysis/charts/OperatorAnalyticsChart';
+import {
+  OperatorTrendChart,
+  OperatorStageDistributionChart,
+  Stage4AreaOverviewChart,
+  Stage8AreaOverviewChart,
+  Stage9AreaOverviewChart
+} from '../../../components/analysis/charts/OperatorAnalyticsChart';
 import { useAuth } from '../../../app/store';
 import { getUserAssignedStages } from '../../../utils/stageUtils';
 
@@ -453,9 +459,11 @@ export function OperatorDashboardView() {
   const summary = analytics?.summary || {};
   const opInfo = analytics?.operator || {};
   const currentShift = opInfo?.currentShift || {};
-  const isStage4Dashboard = Number(selectedStageId) === 4 || (String(selectedStage) === '4' && Number(selectedStageId) !== 8) || (!selectedStageId && Number(user?.stage_id) === 4);
-  const isStage8Dashboard = Number(selectedStageId) === 8 || String(selectedStage) === '8';
-  const isMinimalOperatorDashboard = isStage4Dashboard || isStage8Dashboard;
+  const activeStageNum = Number(selectedStageId && selectedStageId !== 'all' ? selectedStageId : (selectedStage !== 'ALL' ? selectedStage : user?.stage_id));
+  const isStage4Dashboard = activeStageNum === 4;
+  const isStage8Dashboard = activeStageNum === 8;
+  const isStage9Dashboard = activeStageNum === 9;
+  const isMinimalOperatorDashboard = isStage4Dashboard || isStage8Dashboard || isStage9Dashboard;
 
   return (
     <>
@@ -625,6 +633,88 @@ export function OperatorDashboardView() {
             ))}
           </div>
         );
+      })() : isStage8Dashboard ? (() => {
+        const s8 = summary.stage8 || {};
+        const totalCount = s8.totalCount ?? summary.totalExecutions ?? 0;
+        const passCount = s8.passCount ?? summary.passedCount ?? 0;
+        const failCount = s8.failCount ?? summary.failedCount ?? 0;
+        const duplicateCount = s8.duplicateCount ?? summary.duplicateCount ?? 0;
+        const passRate = totalCount > 0 ? ((passCount / totalCount) * 100).toFixed(1) : '100.0';
+        const s8Cards = [
+          { title: 'Total Count', value: totalCount, sub: `${timeframe.toUpperCase()} scans`, icon: 'ti ti-sum', bg: 'bg-primary-subtle', text: 'text-primary', border: 'border-primary-subtle' },
+          { title: 'Pass Count', value: passCount, sub: `${passRate}% pass rate`, icon: 'ti ti-circle-check', bg: 'bg-success-subtle', text: 'text-success', border: 'border-success-subtle' },
+          { title: 'Fail Count', value: failCount, sub: 'Failed / mismatched', icon: 'ti ti-circle-x', bg: 'bg-danger-subtle', text: 'text-danger', border: 'border-danger-subtle' },
+          { title: 'Duplicate Count', value: duplicateCount, sub: 'Already saved in DB', icon: 'ti ti-alert-triangle', bg: 'bg-warning-subtle', text: 'text-warning-emphasis', border: 'border-warning-subtle' }
+        ];
+        return (
+          <div className="row row-cols-2 row-cols-md-4 g-3 mb-4">
+            {s8Cards.map((card, i) => (
+              <div className="col" key={i}>
+                <div className="card p-3 bg-white shadow-xs rounded-4 h-100 border glass-card">
+                  <div className="d-flex align-items-center justify-content-between gap-2 h-100">
+                    <div>
+                      <div className="text-muted fw-semibold mb-1" style={{ fontSize: '12px', lineHeight: '1.25' }}>
+                        {card.title}
+                      </div>
+                      <div className="fw-bold fs-4 text-dark font-mono lh-1">{card.value}</div>
+                      <div className={`${card.text} fw-medium mt-1.5`} style={{ fontSize: '11.5px', lineHeight: '1.2' }}>
+                        {card.sub}
+                      </div>
+                    </div>
+                    <div
+                      className={`${card.bg} ${card.text} border ${card.border} rounded-3 d-flex align-items-center justify-content-center flex-shrink-0`}
+                      style={{ width: '40px', height: '40px' }}
+                    >
+                      <i className={`${card.icon}`} style={{ fontSize: '20px' }}></i>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      })() : isStage9Dashboard ? (() => {
+        const s9 = summary.stage9 || {};
+        const totalCount = s9.totalCount ?? summary.totalExecutions ?? 0;
+        const passCount = s9.passCount ?? summary.passedCount ?? 0;
+        const printedCount = s9.printedCount ?? 0;
+        const pendingPrintCount = s9.pendingPrintCount ?? Math.max(0, totalCount - printedCount - (s9.failCount ?? summary.failedCount ?? 0));
+        const failCount = s9.failCount ?? summary.failedCount ?? 0;
+        const passRate = totalCount > 0 ? ((passCount / totalCount) * 100).toFixed(1) : '100.0';
+        const s9Cards = [
+          { title: 'Total Count', value: totalCount, sub: `${timeframe.toUpperCase()} meters`, icon: 'ti ti-sum', bg: 'bg-primary-subtle', text: 'text-primary', border: 'border-primary-subtle' },
+          { title: 'Pass Count', value: passCount, sub: `${passRate}% pass rate`, icon: 'ti ti-circle-check', bg: 'bg-success-subtle', text: 'text-success', border: 'border-success-subtle' },
+          { title: 'Printed Count', value: printedCount, sub: `of ${totalCount} meters`, icon: 'ti ti-printer', bg: 'bg-info-subtle', text: 'text-info', border: 'border-info-subtle' },
+          { title: 'Pending Print', value: pendingPrintCount, sub: 'Awaiting laser print', icon: 'ti ti-clock', bg: 'bg-warning-subtle', text: 'text-warning-emphasis', border: 'border-warning-subtle' },
+          { title: 'Fail Count', value: failCount, sub: 'Failed / rejected', icon: 'ti ti-circle-x', bg: 'bg-danger-subtle', text: 'text-danger', border: 'border-danger-subtle' }
+        ];
+        return (
+          <div className="row row-cols-2 row-cols-md-3 row-cols-xl-5 g-2.5 mb-4">
+            {s9Cards.map((card, i) => (
+              <div className="col" key={i}>
+                <div className="card p-3 bg-white shadow-xs rounded-4 h-100 border glass-card">
+                  <div className="d-flex align-items-center justify-content-between gap-2 h-100">
+                    <div>
+                      <div className="text-muted fw-semibold mb-1" style={{ fontSize: '11.5px', lineHeight: '1.25' }}>
+                        {card.title}
+                      </div>
+                      <div className="fw-bold fs-4 text-dark font-mono lh-1">{card.value}</div>
+                      <div className={`${card.text} fw-medium mt-1.5`} style={{ fontSize: '11px', lineHeight: '1.2' }}>
+                        {card.sub}
+                      </div>
+                    </div>
+                    <div
+                      className={`${card.bg} ${card.text} border ${card.border} rounded-3 d-flex align-items-center justify-content-center flex-shrink-0`}
+                      style={{ width: '36px', height: '36px' }}
+                    >
+                      <i className={`${card.icon}`} style={{ fontSize: '18px' }}></i>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        );
       })() : (
         <div className="row g-3 mb-4">
           <div className="col-lg-3 col-sm-6 col-12">
@@ -671,6 +761,18 @@ export function OperatorDashboardView() {
         <div className="row g-3 mb-4">
           <div className="col-12">
             <Stage4AreaOverviewChart trendData={analytics?.trendData || []} timeframe={timeframe} />
+          </div>
+        </div>
+      ) : isStage8Dashboard ? (
+        <div className="row g-3 mb-4">
+          <div className="col-12">
+            <Stage8AreaOverviewChart trendData={analytics?.trendData || []} timeframe={timeframe} />
+          </div>
+        </div>
+      ) : isStage9Dashboard ? (
+        <div className="row g-3 mb-4">
+          <div className="col-12">
+            <Stage9AreaOverviewChart trendData={analytics?.trendData || []} timeframe={timeframe} />
           </div>
         </div>
       ) : (
