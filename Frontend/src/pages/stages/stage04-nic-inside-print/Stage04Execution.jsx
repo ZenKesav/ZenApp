@@ -6,6 +6,7 @@ import { jigService, stageManagementService, supervisorTestService, qcTestServic
 import { showWarningAlert, showErrorAlert, showSuccessAlert } from '../../../utils/swal';
 import { Modal } from '../../../components/CommonComponents';
 import MeterBodyPrintConsole from '../stage09-meter-box-print/MeterBodyPrintConsole';
+import MeterInteractiveTextEditor from '../../../components/stages/stage09-meter-box-print/MeterBodyPrint/MeterInteractiveTextEditor';
 import laserWebSerialService from '../../../services/common/laserWebSerialService';
 import hardwarePortLockService, { extractPortIdentifier } from '../../../services/common/hardwarePortLockService';
 import unifiedHardwarePortManager from '../../../services/common/unifiedHardwarePortManager';
@@ -308,6 +309,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
   // Stage Work Forms / Work Orders State for Operator
   const [activeWorkForm, setActiveWorkForm] = useState(null);
   const [operatorWorkForms, setOperatorWorkForms] = useState([]);
+  const [isActualPrintModalOpen, setIsActualPrintModalOpen] = useState(false);
 
   const loadActiveWorkForm = async () => {
     try {
@@ -447,6 +449,14 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
   // Printable QR Modal & Log Console Toggle (Hidden by default)
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [showLogsConsole, setShowLogsConsole] = useState(false);
+  const logsContainerRef = useRef(null);
+
+  // Auto-scroll serial communication log to bottom when new entries arrive or console opens
+  useEffect(() => {
+    if (showLogsConsole && logsContainerRef.current) {
+      logsContainerRef.current.scrollTop = logsContainerRef.current.scrollHeight;
+    }
+  }, [jigLogs, showLogsConsole]);
 
   // QR Validation Scanner Input State & Ref Array
   const [scannedValues, setScannedValues] = useState({});
@@ -639,8 +649,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
           setUsbConnected(false);
           setUsbDeviceName('');
           setTestState('IDLE');
-          hardwarePortLockService.releaseLock(selectedPort);
-          unifiedHardwarePortManager.disconnectPort({ role: 'jig', portName: selectedPort }).catch(() => { });
+          hardwarePortLockService.releaseLock(selectedPort, 4);
+          unifiedHardwarePortManager.disconnectPort({ role: 'jig', portName: selectedPort, stageId: 4 }).catch(() => { });
         }
       }
 
@@ -651,8 +661,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
           console.warn('[Stage4] Laser Port physically removed (Device Manager port vanished). Auto-disconnecting.');
           setLaserConnected(false);
           setLaserDeviceName('');
-          hardwarePortLockService.releaseLock(selectedLaserPort);
-          unifiedHardwarePortManager.disconnectPort({ role: 'laser', portName: selectedLaserPort }).catch(() => { });
+          hardwarePortLockService.releaseLock(selectedLaserPort, 4);
+          unifiedHardwarePortManager.disconnectPort({ role: 'laser', portName: selectedLaserPort, stageId: 4 }).catch(() => { });
         }
       }
     } catch (_) { }
@@ -1158,7 +1168,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     setIsConnectingPort(true);
     try {
       if (selectedPort) {
-        await unifiedHardwarePortManager.disconnectPort({ role: 'jig', portName: selectedPort });
+        await unifiedHardwarePortManager.disconnectPort({ role: 'jig', portName: selectedPort, stageId: 4 });
+        hardwarePortLockService.releaseLock(selectedPort, 4);
       }
       try {
         await jigService.disconnectHardware();
@@ -1262,7 +1273,8 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     setIsConnectingLaserPort(true);
     try {
       if (selectedLaserPort) {
-        await unifiedHardwarePortManager.disconnectPort({ role: 'laser', portName: selectedLaserPort });
+        await unifiedHardwarePortManager.disconnectPort({ role: 'laser', portName: selectedLaserPort, stageId: 4 });
+        hardwarePortLockService.releaseLock(selectedLaserPort, 4);
       }
       setLaserConnected(false);
       setLaserDeviceName('');
@@ -2248,9 +2260,9 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
       {/* Work ID Switcher Ribbon & Port Connectivity Header Bar (Row: Col 6, Col 3, Col 3 - Exact Stage 9 Style) */}
       <div className="card shadow-2xs border-0 mb-4 bg-white">
         <div className="card-body py-2 px-3">
-          <div className="row align-items-center g-3">
+          <div className="row align-items-center g-2.5">
             {/* Col 6: Active Work ID Info */}
-            <div className="col-xl-6 col-lg-6 col-12">
+            <div className="col-12 col-xxl-6">
               {!activeWorkForm ? (
                 <div className="text-secondary small fst-italic d-flex align-items-center gap-1.5 py-1">
                   <i className="ti ti-id-badge text-warning fs-5"></i>
@@ -2311,12 +2323,12 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
             </div>
 
             {/* Col 3: NIC Receive Port Card */}
-            <div className="col-xl-3 col-lg-3 col-md-6 col-12">
+            <div className="col-12 col-md-6 col-xxl-3">
               <div
-                className="p-2 px-2.5 rounded-3 bg-white shadow-2xs d-flex align-items-center justify-content-between"
-                style={{ gap: '10px' }}
+                className="p-2 px-2.5 rounded-3 bg-white shadow-2xs border border-light-subtle d-flex align-items-center justify-content-between"
+                style={{ gap: '8px', minWidth: 0 }}
               >
-                <div className="d-flex align-items-center" style={{ gap: '10px', minWidth: 0 }}>
+                <div className="d-flex align-items-center overflow-hidden" style={{ gap: '10px', minWidth: 0, flex: '1 1 auto' }}>
                   <div
                     className="rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 bg-light text-secondary border border-secondary-subtle"
                     style={{ width: '38px', height: '38px' }}
@@ -2330,11 +2342,11 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                         } fs-4`}
                     ></i>
                   </div>
-                  <div className="d-flex flex-column justify-content-center" style={{ gap: '2px', minWidth: 0 }}>
-                    <div className="fw-semibold text-dark text-nowrap" style={{ fontSize: '13px', lineHeight: 1.2 }}>
+                  <div className="d-flex flex-column justify-content-center overflow-hidden" style={{ gap: '2px', minWidth: 0, flex: '1 1 auto' }}>
+                    <div className="fw-semibold text-dark text-truncate" style={{ fontSize: '13px', lineHeight: 1.2 }} title="NIC Receive Port">
                       NIC Receive Port
                     </div>
-                    <div className="d-flex align-items-center small text-nowrap" style={{ gap: '5px', fontSize: '11px' }}>
+                    <div className="d-flex align-items-center small overflow-hidden" style={{ gap: '5px', fontSize: '11px', minWidth: 0 }}>
                       <span
                         className={`rounded-circle d-inline-block flex-shrink-0 ${usbConnected
                           ? 'bg-success'
@@ -2351,7 +2363,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                             ? 'text-warning-emphasis'
                             : 'text-muted'
                           }`}
-                        style={{ maxWidth: '110px' }}
+                        style={{ minWidth: 0 }}
                         title={
                           usbConnected
                             ? (usbDeviceName || selectedPort || 'Connected')
@@ -2384,12 +2396,12 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
             </div>
 
             {/* Col 3: Laser Port Card */}
-            <div className="col-xl-3 col-lg-3 col-md-6 col-12">
+            <div className="col-12 col-md-6 col-xxl-3">
               <div
-                className="p-2 px-2.5 rounded-3 bg-white shadow-2xs d-flex align-items-center justify-content-between"
-                style={{ gap: '10px' }}
+                className="p-2 px-2.5 rounded-3 bg-white shadow-2xs border border-light-subtle d-flex align-items-center justify-content-between"
+                style={{ gap: '8px', minWidth: 0 }}
               >
-                <div className="d-flex align-items-center" style={{ gap: '10px', minWidth: 0 }}>
+                <div className="d-flex align-items-center overflow-hidden" style={{ gap: '10px', minWidth: 0, flex: '1 1 auto' }}>
                   <div
                     className="rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 bg-light text-secondary border border-secondary-subtle"
                     style={{ width: '38px', height: '38px' }}
@@ -2403,11 +2415,11 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                         } fs-4`}
                     ></i>
                   </div>
-                  <div className="d-flex flex-column justify-content-center" style={{ gap: '2px', minWidth: 0 }}>
-                    <div className="fw-semibold text-dark text-nowrap" style={{ fontSize: '13px', lineHeight: 1.2 }}>
+                  <div className="d-flex flex-column justify-content-center overflow-hidden" style={{ gap: '2px', minWidth: 0, flex: '1 1 auto' }}>
+                    <div className="fw-semibold text-dark text-truncate" style={{ fontSize: '13px', lineHeight: 1.2 }} title="Laser Port">
                       Laser Port
                     </div>
-                    <div className="d-flex align-items-center small text-nowrap" style={{ gap: '5px', fontSize: '11px' }}>
+                    <div className="d-flex align-items-center small overflow-hidden" style={{ gap: '5px', fontSize: '11px', minWidth: 0 }}>
                       <span
                         className={`rounded-circle d-inline-block flex-shrink-0 ${laserConnected
                           ? 'bg-success'
@@ -2424,7 +2436,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                             ? 'text-warning-emphasis'
                             : 'text-muted'
                           }`}
-                        style={{ maxWidth: '110px' }}
+                        style={{ minWidth: 0 }}
                         title={
                           laserConnected
                             ? (laserDeviceName || selectedLaserPort || 'Connected')
@@ -2529,43 +2541,14 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                 )}
               </div>
               <div className="d-flex align-items-center gap-2">
-                {isLaserReceivingMode && (
-                  <div className="btn-group btn-group-sm">
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-outline-info text-nowrap"
-                      onClick={() => handleSimulateLaserQuery('ch1_imei')}
-                      title="Simulate Laser Machine asking for Channel 1 IMEI"
-                    >
-                      Test ch1_imei
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-outline-info text-nowrap"
-                      onClick={() => handleSimulateLaserQuery('ch1_nic_sr_no')}
-                      title="Simulate Laser Machine asking for Channel 1 NIC Serial Number"
-                    >
-                      Test ch1_nic_sr_no
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-outline-warning text-nowrap"
-                      onClick={() => {
-                        for (let ch = 1; ch <= 8; ch++) {
-                          setTimeout(() => handleSimulateLaserQuery(`ch${ch}_imei`), (ch - 1) * 300);
-                          setTimeout(() => handleSimulateLaserQuery(`ch${ch}_nic_sr_no`), (ch - 1) * 300 + 150);
-                        }
-                      }}
-                      title="Simulate Laser Machine querying all 8 channels sequentially"
-                    >
-                      Test All Channels
-                    </button>
-                  </div>
-                )}
                 <button className="btn btn-xs btn-outline-light" onClick={() => setJigLogs([])}>Clear Log</button>
               </div>
             </div>
-            <div className="card-body p-3 text-xs" style={{ maxHeight: '250px', overflowY: 'auto' }}>
+            <div
+              ref={logsContainerRef}
+              className="card-body p-3"
+              style={{ maxHeight: '280px', overflowY: 'auto', fontSize: '13.5px', lineHeight: 1.55 }}
+            >
               {jigLogs.length === 0 ? (
                 <div className="text-secondary opacity-75">
                   No serial communication logs recorded yet. Plug in USB device and click "Start Jig test" or click "Print" to arm Laser Port receiving mode.
@@ -2638,25 +2621,37 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
             </button>
             <button
               type="button"
-              className="btn btn-sm btn-outline-secondary px-3 py-1.5 font-mono"
+              className="btn btn-xs btn-outline-secondary px-2 py-1 font-mono"
+              style={{ fontSize: '11px', lineHeight: 1.2 }}
               onClick={() => setShowLogsConsole(!showLogsConsole)}
             >
-              <i className="ti ti-terminal me-1"></i>
+              <i className="ti ti-terminal me-1" style={{ fontSize: '11px' }}></i>
               {showLogsConsole ? 'Hide Serial Logs' : 'View Serial Logs'}
             </button>
           </div>
 
           <div className="d-flex align-items-center gap-2 flex-wrap">
-            {/* Demo Jig Test Button (Left side of Start Jig test) - Enabled when NIC Receive Port is connected */}
+            {/* Actual Print Image Button (Left side of Demo Jig test) */}
             <button
               type="button"
-              className={`btn btn-sm px-3.5 py-1.5 fw-bold shadow-sm d-inline-flex align-items-center text-nowrap ${!usbConnected || testState === 'STARTING' || testState === 'SAVING'
+              className="btn btn-sm px-3.5 py-1.5 fw-bold shadow-sm d-inline-flex align-items-center text-nowrap btn-outline-primary"
+              onClick={() => setIsActualPrintModalOpen(true)}
+              title={activeWorkForm?.print_config?.actualPrintImageUrl ? 'View Actual Print Image' : 'No Actual Print Image uploaded for this Work ID'}
+            >
+              <i className="ti ti-photo me-1.5"></i>
+              <span>Actual Print</span>
+            </button>
+
+            {/* Demo Jig Test Button (Left side of Start Jig test) - Always enabled */}
+            <button
+              type="button"
+              className={`btn btn-sm px-3.5 py-1.5 fw-bold shadow-sm d-inline-flex align-items-center text-nowrap ${testState === 'STARTING' || testState === 'SAVING'
                   ? 'btn-outline-secondary opacity-50'
                   : 'btn-outline-success'
                 }`}
               onClick={() => handleJigStart(true)}
-              disabled={!usbConnected || testState === 'STARTING' || testState === 'SAVING'}
-              title={!usbConnected ? "Connect NIC Receive Port to enable Demo Jig test" : "Simulate 8-Channel Hardware Telemetry Protocol (Demo Mode)"}
+              disabled={testState === 'STARTING' || testState === 'SAVING'}
+              title="Simulate 8-Channel Hardware Telemetry Protocol (Demo Mode)"
             >
               <i className={`ti ${testState === 'STARTING' && isSimulatingDemo ? 'ti-loader spin' : 'ti-device-desktop-analytics'} me-1.5`}></i>
               <span>{testState === 'STARTING' && isSimulatingDemo ? 'Simulating...' : 'Demo Jig test'}</span>
@@ -3069,6 +3064,51 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
           }
         }
       `}</style>
+
+      {/* Actual Print Image Preview Modal */}
+      <Modal
+        isOpen={isActualPrintModalOpen}
+        onClose={() => setIsActualPrintModalOpen(false)}
+        title={
+          <div className="d-flex align-items-center gap-2">
+            <div className="p-1.5 bg-primary-subtle text-primary rounded-2 d-flex align-items-center justify-content-center" style={{ width: '32px', height: '32px' }}>
+              <i className="ti ti-photo fs-5"></i>
+            </div>
+            <div>
+              <div className="fs-6 fw-bold text-dark mb-0">
+                Actual Print Image {activeWorkForm?.form_id ? `- ${activeWorkForm.form_id}` : ''}
+              </div>
+              <div className="text-secondary small fw-normal text-2xs">
+                {activeWorkForm?.print_config?.actualPrintImageName || 'NIC Card Inside Print Reference'}
+              </div>
+            </div>
+          </div>
+        }
+        size="lg"
+        maxWidth="760px"
+      >
+        <div className="p-2">
+          {activeWorkForm?.print_config?.actualPrintImageUrl ? (
+            <MeterInteractiveTextEditor
+              readOnly={true}
+              actualPrintOnly={true}
+              hideHeader={true}
+              actualPrintImage={activeWorkForm.print_config.actualPrintImageUrl}
+              actualPrintImageName={activeWorkForm.print_config.actualPrintImageName || ''}
+              maxWidth="100%"
+              canvasHeight="65vh"
+            />
+          ) : (
+            <div className="text-center py-5 text-muted border rounded-3 bg-light">
+              <i className="ti ti-photo-off fs-1 d-block mb-2 text-secondary opacity-50"></i>
+              <h6 className="fw-bold text-dark mb-1">No Actual Print Image Uploaded</h6>
+              <p className="small mb-0 text-secondary">
+                No actual print image has been attached to Work ID <span className="font-mono fw-semibold">{activeWorkForm?.form_id || '-'}</span>.
+              </p>
+            </div>
+          )}
+        </div>
+      </Modal>
     </>
   );
 

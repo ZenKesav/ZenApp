@@ -17,6 +17,7 @@
 import webSerialService from './webSerialService';
 import laserWebSerialService from './laserWebSerialService';
 import hardwarePortLockService, { extractPortIdentifier } from './hardwarePortLockService';
+import localHardwareAgentService from './localHardwareAgentService';
 import { jigService } from '../apiServices';
 
 export function extractComKey(val) {
@@ -85,8 +86,8 @@ class UnifiedHardwarePortManager {
   async getAvailablePorts(role = 'optical', stageId = null, otherConnectedPort = null, currentConnectedPort = null) {
     const list = [];
     const seenComKeys = new Set();
-    const otherKey = otherConnectedPort ? extractComKey(otherConnectedPort) : null;
-    const currentKey = currentConnectedPort ? extractComKey(currentConnectedPort) : null;
+    const otherKey = otherConnectedPort ? (extractComKey(otherConnectedPort) || extractPortIdentifier(otherConnectedPort)) : null;
+    const currentKey = currentConnectedPort ? (extractComKey(currentConnectedPort) || extractPortIdentifier(currentConnectedPort)) : null;
 
     // 1. Detect if this workstation is the Server Host PC (System 1) or a Remote Client (System 2)
     let isServer = false;
@@ -122,13 +123,33 @@ class UnifiedHardwarePortManager {
       }
     }
 
-    // 2. Scan WebSerial paired ports in the browser on THIS physical machine
+    // 1b. Check if Local Hardware Agent is running on this client PC (System 2-7)
+    let useLocalAgent = false;
+    let localAgentPorts = [];
+    if (!isServer) {
+      useLocalAgent = await localHardwareAgentService.checkAvailability();
+      if (useLocalAgent) {
+        try {
+          localAgentPorts = await localHardwareAgentService.getPorts();
+        } catch (_) {
+          localAgentPorts = [];
+        }
+      }
+    }
+
+    // 2. Scan WebSerial paired ports in the browser on THIS physical machine (only if Local Agent is NOT active)
     let webSerialPorts = [];
-    if (this.isSupported()) {
+    if (!useLocalAgent && this.isSupported()) {
       try {
         const ports = await navigator.serial.getPorts();
         // Exclude ports that Chromium flags as physically disconnected (Chrome 128+)
         webSerialPorts = (ports || []).filter(p => p && p.connected !== false);
+        if (!isServer && webSerialPorts.length === 0) {
+          try {
+            localStorage.removeItem('zenmeter_paired_ports_registry');
+            localStorage.removeItem('zenmeter_laser_paired_ports_registry');
+          } catch (_) { }
+        }
       } catch (err) {
         console.warn('[UnifiedPortManager] Error querying paired ports:', err);
       }
@@ -188,8 +209,33 @@ class UnifiedHardwarePortManager {
         });
       }
       // System 1 MUST NEVER add WebSerial ports that do not exist in Windows Device Manager!
+    } else if (useLocalAgent) {
+      // B1. SYSTEM 2-7 WITH LOCAL AGENT: Exact Windows Device Manager Ports (COM & LPT)
+      localAgentPorts.forEach((ap) => {
+        const rawName = ap.friendlyName || ap.path;
+        const comKey = extractComKey(rawName) || extractComKey(ap.path);
+        if (!comKey || seenComKeys.has(comKey)) return;
+
+        seenComKeys.add(comKey);
+
+        const lock = hardwarePortLockService.checkLock(rawName, stageId);
+        const isOtherRoleTaken = Boolean(otherKey && comKey && otherKey === comKey);
+        const isTaken = lock.isLocked || isOtherRoleTaken;
+        const takenMsg = lock.isLocked ? ` (${lock.message})` : (isOtherRoleTaken ? ' (In use)' : '');
+
+        list.push({
+          value: rawName,
+          label: rawName,
+          comPath: ap.path,
+          isLocalAgentPort: true,
+          isServerPort: false,
+          isTaken,
+          isReadOnly: lock.isReadOnly,
+          takenMsg
+        });
+      });
     } else {
-      // B. SYSTEM 2 SIDE (Client workstation): Include local paired ports physically present on THIS machine
+      // B2. SYSTEM 2 SIDE (WebSerial fallback when Local Agent is not running)
       webSerialPorts.forEach((p, idx) => {
         if (p.connected === false) return;
         const info = p.getInfo?.() || {};
@@ -204,7 +250,7 @@ class UnifiedHardwarePortManager {
 
         let cleanName = formatPortDisplayName(friendly);
         if (!cleanName || cleanName.toLowerCase() === 'usb serial port') {
-          cleanName = `USB Serial Port (Client${webSerialPorts.length > 1 ? ` #${idx + 1}` : ''})`;
+          cleanName = friendly || `USB Serial Port (Port #${idx + 1})`;
         }
 
         const comKey = extractComKey(cleanName) || `PORT_${idx}`;
@@ -219,7 +265,8 @@ class UnifiedHardwarePortManager {
         seenComKeys.add(comKey);
 
         const lock = hardwarePortLockService.checkLock(cleanName, stageId);
-        const isOtherRoleTaken = Boolean(otherKey && comKey && otherKey === comKey);
+        const itemMatchKey = extractComKey(cleanName) || extractPortIdentifier(cleanName);
+        const isOtherRoleTaken = Boolean(otherKey && itemMatchKey && otherKey === itemMatchKey);
         const isTaken = lock.isLocked || isOtherRoleTaken;
         const takenMsg = lock.isLocked ? ` (${lock.message})` : (isOtherRoleTaken ? ' (In use)' : '');
 
@@ -288,14 +335,67 @@ class UnifiedHardwarePortManager {
 
     const isServer = this.isServerMachine();
 
+    // 0. If running on Client PC (System 2-7) and Local Hardware Agent is active, connect directly via Agent (no Chrome popup!)
+    if (!isServer && await localHardwareAgentService.checkAvailability()) {
+      const targetComPath = comKey || portName;
+      const displayLabel = portName;
+
+      if (role === 'laser') {
+        const result = await laserWebSerialService.connectLocalAgent(targetComPath, displayLabel, {
+          ...config,
+          stageId,
+          stageName: stageName || `Stage ${stageId}`,
+          portType: portType || 'Laser Port'
+        });
+
+        try {
+          localStorage.setItem('zenmeter_laser_was_connected', 'true');
+          localStorage.setItem('zenmeter_laser_last_port', displayLabel);
+          localStorage.setItem('zenmeter_laser_source', 'local_agent');
+          localStorage.setItem('zenmeter_laser_manual_disconnect', 'false');
+        } catch (_) { }
+
+        return {
+          success: true,
+          portName: displayLabel,
+          source: 'local_agent',
+          details: result
+        };
+      } else {
+        const result = await webSerialService.connectLocalAgent(targetComPath, displayLabel, operatorId, {
+          ...config,
+          stageId,
+          stageName: stageName || `Stage ${stageId}`,
+          portType: portType || 'Optical Port'
+        });
+
+        const storageKey = role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical');
+        try {
+          localStorage.setItem(`${storageKey}_was_connected`, 'true');
+          localStorage.setItem(`${storageKey}_last_port`, displayLabel);
+          localStorage.setItem(`${storageKey}_source`, 'local_agent');
+          localStorage.setItem(`${storageKey}_manual_disconnect`, 'false');
+        } catch (_) { }
+
+        return {
+          success: true,
+          portName: displayLabel,
+          tunnelId: result?.tunnelId,
+          source: 'local_agent',
+          details: result
+        };
+      }
+    }
+
     // 1. Try to find a matching paired WebSerial port on THIS machine
     let portObj = null;
+    let portObjIndex = 0;
     if (this.isSupported()) {
       try {
         const rawPorts = await navigator.serial.getPorts();
         const ports = (rawPorts || []).filter(p => p && p.connected !== false);
         if (ports && ports.length > 0) {
-          portObj = ports.find((p, idx) => {
+          const foundIdx = ports.findIndex((p, idx) => {
             const info = p.getInfo?.() || {};
             const name = role === 'laser'
               ? laserWebSerialService.formatDeviceName(info, idx)
@@ -305,10 +405,15 @@ class UnifiedHardwarePortManager {
             if (ports.length === 1 && comKey && comKey !== 'COM1') return true;
             return false;
           });
+          if (foundIdx >= 0) {
+            portObj = ports[foundIdx];
+            portObjIndex = foundIdx;
+          }
 
           // On System 2 (remote client): if exactly 1 paired port exists, use it!
           if (!portObj && !isServer && ports.length === 1) {
             portObj = ports[0];
+            portObjIndex = 0;
           }
         }
       } catch (_) { }
@@ -386,11 +491,18 @@ class UnifiedHardwarePortManager {
     let result = null;
 
     if (role === 'laser') {
+      const laserConfig = {
+        ...config,
+        stageId,
+        stageName: stageName || `Stage ${stageId}`,
+        portType: portType || 'Laser Port',
+        comPortLabel: cleanPortName
+      };
       if (portObj) {
-        laserWebSerialService.saveDeviceRegistryName(portObj.getInfo?.() || {}, 0, cleanPortName);
-        result = await laserWebSerialService.connectPort(portObj, { ...config, comPortLabel: cleanPortName });
+        if (comKey) laserWebSerialService.saveDeviceRegistryName(portObj.getInfo?.() || {}, portObjIndex, cleanPortName);
+        result = await laserWebSerialService.connectPort(portObj, laserConfig);
       } else {
-        result = await laserWebSerialService.requestPortAndConnect({ ...config, comPortLabel: cleanPortName });
+        result = await laserWebSerialService.requestPortAndConnect(laserConfig);
       }
 
       hardwarePortLockService.claimLock(cleanPortName, {
@@ -415,7 +527,7 @@ class UnifiedHardwarePortManager {
 
     } else {
       if (portObj) {
-        webSerialService.saveDeviceRegistryName(portObj.getInfo?.() || {}, 0, cleanPortName);
+        if (comKey) webSerialService.saveDeviceRegistryName(portObj.getInfo?.() || {}, portObjIndex, cleanPortName);
         result = await webSerialService.connectPort(portObj, operatorId, {
           ...config,
           stageId,
@@ -470,7 +582,7 @@ class UnifiedHardwarePortManager {
           await s9.disconnectLaserPort();
         } catch (_) { }
       }
-      if (portName) hardwarePortLockService.releaseLock(portName);
+      if (portName) hardwarePortLockService.releaseLock(portName, stageId);
       try {
         localStorage.setItem(`zenmeter_laser_was_connected`, 'false');
         localStorage.setItem(`zenmeter_laser_manual_disconnect`, 'true');
@@ -497,13 +609,54 @@ class UnifiedHardwarePortManager {
         } catch (_) { }
       }
 
-      if (portName) hardwarePortLockService.releaseLock(portName);
+      if (portName) hardwarePortLockService.releaseLock(portName, stageId);
       const storageKey = role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical');
       try {
         localStorage.setItem(`${storageKey}_was_connected`, 'false');
         localStorage.setItem(`${storageKey}_manual_disconnect`, 'true');
         localStorage.removeItem(`${storageKey}_port_stage4`);
         localStorage.removeItem(`${storageKey}_last_port`);
+      } catch (_) { }
+    }
+  }
+
+  /**
+   * Disconnect, clear all local/session cached port labels & locks, and forget WebSerial permissions
+   * so the user can freshly pick/connect a port from Device Manager.
+   */
+  async resetAllPorts({ role = 'optical', portName = null, stageId = null } = {}) {
+    try {
+      await this.disconnectPort({ role, portName, stageId });
+    } catch (_) { }
+
+    const storageKey = role === 'laser'
+      ? 'zenmeter_laser'
+      : (role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical'));
+
+    try {
+      localStorage.removeItem(`${storageKey}_was_connected`);
+      localStorage.removeItem(`${storageKey}_last_port`);
+      localStorage.removeItem(`${storageKey}_source`);
+      localStorage.removeItem(`${storageKey}_manual_disconnect`);
+      localStorage.removeItem(`${storageKey}_port_stage4`);
+      localStorage.removeItem('zenmeter_paired_ports_registry');
+      localStorage.removeItem('zenmeter_laser_paired_ports_registry');
+      sessionStorage.removeItem('zenmeter_paired_ports_registry');
+      sessionStorage.removeItem('zenmeter_laser_paired_ports_registry');
+    } catch (_) { }
+
+    if (portName) {
+      hardwarePortLockService.releaseLock(portName);
+    }
+
+    if (this.isSupported()) {
+      try {
+        const ports = await navigator.serial.getPorts();
+        for (const p of (ports || [])) {
+          if (p && typeof p.forget === 'function') {
+            try { await p.forget(); } catch (_) { }
+          }
+        }
       } catch (_) { }
     }
   }
@@ -521,31 +674,27 @@ class UnifiedHardwarePortManager {
     const info = port.getInfo?.() || {};
     let cleanName = assignedComName ? formatPortDisplayName(assignedComName) : '';
 
-    if (!cleanName) {
-      // Optional prompt for operator to label matching COM number from Device Manager (e.g. COM1)
-      const isServer = this.isServerMachine();
-      let promptDefault = '';
-      let userInput = null;
-      try {
-        userInput = window.prompt(
-          `Enter COM port number from Windows Device Manager for ${isServer ? 'System 1' : 'System 2'} (e.g. COM1) or leave blank:`,
-          promptDefault
-        );
-      } catch (_) { }
+    let pairedIdx = 0;
+    try {
+      const allPorts = await navigator.serial.getPorts();
+      const idx = (allPorts || []).filter(p => p && p.connected !== false).indexOf(port);
+      if (idx >= 0) pairedIdx = idx;
+    } catch (_) { }
 
-      if (userInput && userInput.trim()) {
-        cleanName = formatPortDisplayName(userInput.trim());
-      }
+    if (!cleanName) {
+      cleanName = role === 'laser'
+        ? laserWebSerialService.formatDeviceName(info, pairedIdx)
+        : webSerialService.formatDeviceName(info, pairedIdx);
     }
 
     if (!cleanName) {
-      cleanName = this.isServerMachine() ? 'USB Serial Port (Server)' : 'USB Serial Port (System 2)';
+      cleanName = this.isServerMachine() ? 'USB Serial Port (Server)' : 'USB Serial Port';
     }
 
     if (role === 'laser') {
-      laserWebSerialService.saveDeviceRegistryName(info, 0, cleanName);
+      laserWebSerialService.saveDeviceRegistryName(info, pairedIdx, cleanName);
     } else {
-      webSerialService.saveDeviceRegistryName(info, 0, cleanName);
+      webSerialService.saveDeviceRegistryName(info, pairedIdx, cleanName);
     }
 
     return {
@@ -585,10 +734,12 @@ class UnifiedHardwarePortManager {
       return null;
     }
 
-    // Check if this is a server-managed port or client WebSerial port
+    // Check if this is a server-managed port, Local Hardware Agent port, or client WebSerial port
     const availablePorts = await this.getAvailablePorts(role, stageId).catch(() => []);
     const isServer = this.isServerMachine();
-    if (!isServer && lastSource !== 'server' && !this.isSupported()) {
+    const hasLocalAgent = !isServer && await localHardwareAgentService.checkAvailability();
+
+    if (!isServer && !hasLocalAgent && lastSource !== 'server' && !this.isSupported()) {
       return null;
     }
 
@@ -629,27 +780,33 @@ class UnifiedHardwarePortManager {
    * Setup physical cable disconnect and connect watchers
    */
   setupHardwareListeners(onChanged) {
-    if (!this.isSupported()) return () => {};
-
     const handleEvent = () => {
       if (onChanged) onChanged();
     };
 
-    try {
-      navigator.serial.addEventListener('connect', handleEvent);
-      navigator.serial.addEventListener('disconnect', handleEvent);
-      return () => {
-        navigator.serial.removeEventListener('connect', handleEvent);
-        navigator.serial.removeEventListener('disconnect', handleEvent);
-      };
-    } catch (_) {
-      return () => {};
+    const unsubAgentPorts = localHardwareAgentService.onPortsChanged(handleEvent);
+    const unsubAgentDisc = localHardwareAgentService.onDisconnected(handleEvent);
+
+    let removeNative = () => {};
+    if (this.isSupported()) {
+      try {
+        navigator.serial.addEventListener('connect', handleEvent);
+        navigator.serial.addEventListener('disconnect', handleEvent);
+        removeNative = () => {
+          navigator.serial.removeEventListener('connect', handleEvent);
+          navigator.serial.removeEventListener('disconnect', handleEvent);
+        };
+      } catch (_) { }
     }
+
+    return () => {
+      unsubAgentPorts();
+      unsubAgentDisc();
+      removeNative();
+    };
   }
 
   setupDisconnectWatcher(roleOrOptions = 'optical', onUnplugged) {
-    if (!this.isSupported()) return () => {};
-
     let targetRole = 'all';
     let callback = null;
 
@@ -664,37 +821,66 @@ class UnifiedHardwarePortManager {
       targetRole = 'all';
     }
 
-    const handleDisconnect = async (event) => {
-      const port = event?.port || event?.target;
-
-      // Check Laser service
-      if (targetRole === 'all' || targetRole === 'laser') {
-        if (laserWebSerialService.port && (laserWebSerialService.port === port || !await laserWebSerialService.checkPortStillConnected?.())) {
-          const pName = laserWebSerialService.portName;
-          await this.disconnectPort({ role: 'laser', portName: pName });
-          if (callback) callback('laser', pName);
-        }
+    const unsubAgentDisc = localHardwareAgentService.onDisconnected(async (msg) => {
+      if (!msg || !msg.role) return;
+      if (targetRole !== 'all' && targetRole !== msg.role) return;
+      const pName = msg.friendlyName || msg.path;
+      if (msg.role === 'laser') {
+        await laserWebSerialService.disconnect(true);
+        if (pName) hardwarePortLockService.releaseLock(pName);
+        try {
+          localStorage.setItem('zenmeter_laser_was_connected', 'false');
+          localStorage.removeItem('zenmeter_laser_last_port');
+        } catch (_) { }
+      } else if (msg.role === 'optical' || msg.role === 'jig' || msg.role === 'print') {
+        await webSerialService.disconnect(true);
+        if (pName) hardwarePortLockService.releaseLock(pName);
+        const storageKey = msg.role === 'jig' ? 'zenmeter_jig' : (msg.role === 'print' ? 'zenmeter_print' : 'zenmeter_optical');
+        try {
+          localStorage.setItem(`${storageKey}_was_connected`, 'false');
+          localStorage.removeItem(`${storageKey}_last_port`);
+        } catch (_) { }
       }
+      if (callback) callback(msg.role, pName, msg.reason);
+    });
 
-      // Check Jig / Optical / Print service
-      if (targetRole === 'all' || targetRole === 'optical' || targetRole === 'jig' || targetRole === 'print') {
-        if (webSerialService.port && (webSerialService.port === port || !await webSerialService.checkPortStillConnected?.())) {
-          const pName = webSerialService.portName;
-          const roleToUse = targetRole === 'jig' ? 'jig' : (targetRole === 'print' ? 'print' : 'optical');
-          await this.disconnectPort({ role: roleToUse, portName: pName });
-          if (callback) callback(roleToUse, pName);
+    let removeNative = () => {};
+    if (this.isSupported()) {
+      const handleDisconnect = async (event) => {
+        const port = event?.port || event?.target;
+
+        // Check Laser service
+        if (targetRole === 'all' || targetRole === 'laser') {
+          if (laserWebSerialService.port && (laserWebSerialService.port === port || !await laserWebSerialService.checkPortStillConnected?.())) {
+            const pName = laserWebSerialService.portName;
+            await this.disconnectPort({ role: 'laser', portName: pName });
+            if (callback) callback('laser', pName);
+          }
         }
-      }
-    };
 
-    try {
-      navigator.serial.addEventListener('disconnect', handleDisconnect);
-      return () => {
-        navigator.serial.removeEventListener('disconnect', handleDisconnect);
+        // Check Jig / Optical / Print service
+        if (targetRole === 'all' || targetRole === 'optical' || targetRole === 'jig' || targetRole === 'print') {
+          if (webSerialService.port && (webSerialService.port === port || !await webSerialService.checkPortStillConnected?.())) {
+            const pName = webSerialService.portName;
+            const roleToUse = targetRole === 'jig' ? 'jig' : (targetRole === 'print' ? 'print' : 'optical');
+            await this.disconnectPort({ role: roleToUse, portName: pName });
+            if (callback) callback(roleToUse, pName);
+          }
+        }
       };
-    } catch (_) {
-      return () => {};
+
+      try {
+        navigator.serial.addEventListener('disconnect', handleDisconnect);
+        removeNative = () => {
+          navigator.serial.removeEventListener('disconnect', handleDisconnect);
+        };
+      } catch (_) { }
     }
+
+    return () => {
+      unsubAgentDisc();
+      removeNative();
+    };
   }
 }
 

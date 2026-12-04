@@ -1,0 +1,13 @@
+{
+  "name": "zenmeter-local-hardware-agent",
+  "version": "1.0.0",
+  "description": "Local Windows COM/Serial Port Bridge for ZenMeter Operator PCs (System 2-7)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "serialport": "^13.0.0",
+    "ws": "^8.16.0"
+  }
+}

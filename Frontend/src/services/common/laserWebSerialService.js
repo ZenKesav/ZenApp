@@ -1,5 +1,6 @@
 import webSerialService from './webSerialService';
 import hardwarePortLockService, { extractPortIdentifier } from './hardwarePortLockService';
+import localHardwareAgentService from './localHardwareAgentService';
 
 /**
  * LaserWebSerialService
@@ -27,6 +28,8 @@ class LaserWebSerialService {
     this.listeners = new Set();
     this.logListeners = new Set();
     this.sessionListeners = new Set();
+    this.isLocalAgent = false;
+    this.unsubscribeAgentRx = null;
   }
 
   onSession(callback) {
@@ -51,7 +54,8 @@ class LaserWebSerialService {
   getDeviceRegistry() {
     if (typeof window === 'undefined') return {};
     try {
-      const raw = localStorage.getItem('zenmeter_laser_paired_ports_registry');
+      try { localStorage.removeItem('zenmeter_laser_paired_ports_registry'); } catch (_) { }
+      const raw = sessionStorage.getItem('zenmeter_laser_paired_ports_registry');
       return raw ? JSON.parse(raw) : {};
     } catch (_) {
       return {};
@@ -67,9 +71,7 @@ class LaserWebSerialService {
       const reg = this.getDeviceRegistry();
       const cleanName = assignedName.trim();
       reg[`${vid}_${pid}_${index}`] = cleanName;
-      const comMatch = cleanName.match(/COM\d+/i);
-      if (comMatch) reg[`port_${index}`] = `USB Serial Port (${comMatch[0].toUpperCase()})`;
-      localStorage.setItem('zenmeter_laser_paired_ports_registry', JSON.stringify(reg));
+      sessionStorage.setItem('zenmeter_laser_paired_ports_registry', JSON.stringify(reg));
     } catch (_) { }
   }
 
@@ -78,7 +80,7 @@ class LaserWebSerialService {
     const pid = info.usbProductId || 0;
     if (!vid && !pid) return ''; // Skip ghost/disconnected device with no VID/PID
     const reg = this.getDeviceRegistry();
-    const registeredName = reg[`${vid}_${pid}_${index}`] || reg[`port_${index}`];
+    const registeredName = reg[`${vid}_${pid}_${index}`];
 
     let baseName = null;
     if (vid === 0x10C4) baseName = 'Silicon Labs CP210x USB to UART Bridge';
@@ -94,7 +96,7 @@ class LaserWebSerialService {
       if (/^COM\d+$/i.test(label)) {
         return `USB Serial Port (${label.toUpperCase()})`;
       }
-      if (label.includes('(')) {
+      if (label.includes('(') || label.toLowerCase() === baseName.toLowerCase()) {
         return label;
       }
       return `${baseName} (${label})`;
@@ -105,9 +107,10 @@ class LaserWebSerialService {
   async checkPortStillConnected() {
     if (!this.port) return false;
     if (!this.hasNativeSerial()) return false;
+    if (this.port.connected === false) return false;
     try {
       const ports = await navigator.serial.getPorts();
-      return ports.some(p => p === this.port);
+      return ports.some(p => p === this.port && p.connected !== false);
     } catch (e) {
       return false;
     }
@@ -156,7 +159,9 @@ class LaserWebSerialService {
     if (!this.hasNativeSerial()) return [];
     try {
       const ports = await navigator.serial.getPorts();
-      return (ports || []).map((p, idx) => {
+      return (ports || [])
+        .filter(p => p && p.connected !== false)
+        .map((p, idx) => {
         const info = p.getInfo?.() || {};
         const friendlyName = this.formatDeviceName(info, idx, customLabel);
 
@@ -389,12 +394,76 @@ class LaserWebSerialService {
     };
   }
 
+  async connectLocalAgent(portPath, friendlyName, serialConfig = {}) {
+    if (!portPath) throw new Error('COM port path is required.');
+
+    this.portName = friendlyName || portPath;
+    this.isLocalAgent = true;
+
+    const targetStageId = serialConfig?.stageId || 9;
+    const targetStageName = serialConfig?.stageName || `Stage ${targetStageId}`;
+    const portRole = serialConfig?.portType || 'Laser Port';
+
+    const lockCheck = hardwarePortLockService.checkLock(this.portName, targetStageId);
+    if (lockCheck.isLocked) {
+      throw new Error(`Port ${this.portName} is ${lockCheck.message}`);
+    }
+
+    await localHardwareAgentService.connect({
+      role: 'laser',
+      path: portPath,
+      friendlyName: this.portName,
+      baudRate: Number(serialConfig?.baudRate) || 9600,
+      dataBits: Number(serialConfig?.dataBits) || 8,
+      parity: (serialConfig?.parity || 'none').toLowerCase(),
+      stopBits: Number(serialConfig?.stopBits) || 1,
+      dtrRts: false
+    });
+
+    this.connected = true;
+    this.rxBuffer = '';
+
+    hardwarePortLockService.claimLock(this.portName, {
+      stageId: targetStageId,
+      stageName: targetStageName,
+      portType: portRole
+    });
+
+    if (this.unsubscribeAgentRx) this.unsubscribeAgentRx();
+    this.unsubscribeAgentRx = localHardwareAgentService.onRx('laser', (msg) => {
+      if (!this.connected) return;
+      if (msg?.dataText) {
+        this.handleIncomingText(msg.dataText);
+      }
+    });
+
+    this.notify();
+    this.addLog(`Laser Port connected via Local Agent: ${this.portName}`, 'SUCCESS');
+
+    return {
+      success: true,
+      connected: true,
+      portName: this.portName,
+      source: 'local_agent'
+    };
+  }
+
   /**
    * Disconnect port gracefully
    */
-  async disconnect() {
+  async disconnect(skipAgentCall = false) {
     this.connected = false;
     this.isLaserActive = false;
+
+    if (this.unsubscribeAgentRx) {
+      this.unsubscribeAgentRx();
+      this.unsubscribeAgentRx = null;
+    }
+
+    if (this.isLocalAgent && !skipAgentCall) {
+      await localHardwareAgentService.disconnect('laser');
+    }
+    this.isLocalAgent = false;
     if (this.activePrintSession) {
       try { this.activePrintSession.reject(new Error('Laser port disconnected.')); } catch (_) { }
       this.activePrintSession = null;
@@ -631,7 +700,13 @@ class LaserWebSerialService {
     const cleanVal = String(value || '').trim();
     const payload = `${cleanVal}\r`;
 
-    if (this.port && this.port.writable) {
+    if (this.isLocalAgent) {
+      try {
+        await localHardwareAgentService.writeText('laser', payload);
+      } catch (err) {
+        console.error('[LaserWebSerial] Local Agent write error:', err);
+      }
+    } else if (this.port && this.port.writable) {
       try {
         const encoder = new TextEncoder();
         const writer = this.port.writable.getWriter();

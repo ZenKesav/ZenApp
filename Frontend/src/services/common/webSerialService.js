@@ -1,5 +1,6 @@
 import wsClient from './websocketService';
 import hardwarePortLockService, { extractPortIdentifier } from './hardwarePortLockService';
+import localHardwareAgentService from './localHardwareAgentService';
 
 export function getOrCreateDeviceId() {
   if (typeof window === 'undefined') return 'device_server';
@@ -44,6 +45,8 @@ class WebSerialService {
     this.listeners = new Set();
     this.unsubscribeWs = null;
     this.operatorId = null;
+    this.isLocalAgent = false;
+    this.unsubscribeAgentRx = null;
   }
 
   isChromium() {
@@ -67,7 +70,8 @@ class WebSerialService {
   getDeviceRegistry() {
     if (typeof window === 'undefined') return {};
     try {
-      const raw = localStorage.getItem('zenmeter_paired_ports_registry');
+      try { localStorage.removeItem('zenmeter_paired_ports_registry'); } catch (_) { }
+      const raw = sessionStorage.getItem('zenmeter_paired_ports_registry');
       return raw ? JSON.parse(raw) : {};
     } catch (_) {
       return {};
@@ -83,9 +87,7 @@ class WebSerialService {
       const reg = this.getDeviceRegistry();
       const cleanName = assignedName.trim();
       reg[`${vid}_${pid}_${index}`] = cleanName;
-      const comMatch = cleanName.match(/COM\d+/i);
-      if (comMatch) reg[`port_${index}`] = `USB Serial Port (${comMatch[0].toUpperCase()})`;
-      localStorage.setItem('zenmeter_paired_ports_registry', JSON.stringify(reg));
+      sessionStorage.setItem('zenmeter_paired_ports_registry', JSON.stringify(reg));
     } catch (_) { }
   }
 
@@ -94,7 +96,7 @@ class WebSerialService {
     const pid = info.usbProductId || 0;
     if (!vid && !pid) return ''; // Skip ghost/disconnected device with no VID/PID
     const reg = this.getDeviceRegistry();
-    const registeredName = reg[`${vid}_${pid}_${index}`] || reg[`port_${index}`];
+    const registeredName = reg[`${vid}_${pid}_${index}`];
 
     let baseName = null;
     if (vid === 0x10C4) baseName = 'Silicon Labs CP210x USB to UART Bridge';
@@ -518,8 +520,99 @@ class WebSerialService {
     }
   }
 
-  async disconnect() {
+  async connectLocalAgent(portPath, friendlyName, operatorId = null, serialConfig = {}) {
+    if (!portPath) throw new Error('COM port path is required.');
+
+    this.operatorId = operatorId || 'OPERATOR';
+    this.portName = friendlyName || portPath;
+    this.isLocalAgent = true;
+
+    const targetStageId = serialConfig?.stageId || 9;
+    const targetStageName = serialConfig?.stageName || `Stage ${targetStageId}`;
+    const portRole = serialConfig?.portType || 'Optical Port';
+
+    const lockCheck = hardwarePortLockService.checkLock(this.portName, targetStageId);
+    if (lockCheck.isLocked) {
+      throw new Error(`Port ${this.portName} is ${lockCheck.message}`);
+    }
+
+    await localHardwareAgentService.connect({
+      role: 'optical',
+      path: portPath,
+      friendlyName: this.portName,
+      baudRate: Number(serialConfig?.baudRate) || 9600,
+      dataBits: Number(serialConfig?.dataBits) || 8,
+      parity: (serialConfig?.parity || 'none').toLowerCase(),
+      stopBits: Number(serialConfig?.stopBits) || 1,
+      dtrRts: true
+    });
+
+    if (!this.tunnelId) {
+      this.tunnelId = `opt_tunnel_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    }
+    this.reading = true;
+
+    hardwarePortLockService.claimLock(this.portName, {
+      stageId: targetStageId,
+      stageName: targetStageName,
+      portType: portRole
+    });
+
+    wsClient.connect();
+    const registerTunnel = () => {
+      if (!this.tunnelId) return;
+      wsClient.send({
+        type: 'OPTICAL_TUNNEL_REGISTER',
+        tunnelId: this.tunnelId,
+        deviceId: this.deviceId,
+        portName: this.portName,
+        operatorId: this.operatorId
+      });
+    };
+    registerTunnel();
+    setTimeout(registerTunnel, 500);
+
+    if (this.unsubscribeWs) this.unsubscribeWs();
+    this.unsubscribeWs = wsClient.subscribe((msg) => {
+      if (!msg) return;
+      if (msg.event === 'OPTICAL_TUNNEL_TX' && msg.tunnelId === this.tunnelId && msg.dataHex) {
+        localHardwareAgentService.writeHex('optical', msg.dataHex).catch(() => {});
+      } else if (msg.event === 'OPTICAL_TUNNEL_SIGNALS' && msg.tunnelId === this.tunnelId && msg.signals) {
+        localHardwareAgentService.setSignals('optical', msg.signals).catch(() => {});
+      }
+    });
+
+    if (this.unsubscribeAgentRx) this.unsubscribeAgentRx();
+    this.unsubscribeAgentRx = localHardwareAgentService.onRx('optical', (msg) => {
+      if (!this.reading || !this.tunnelId || !msg?.dataHex) return;
+      wsClient.send({
+        type: 'OPTICAL_TUNNEL_RX',
+        tunnelId: this.tunnelId,
+        dataHex: msg.dataHex
+      });
+    });
+
+    this.notify();
+    return {
+      success: true,
+      portName: this.portName,
+      tunnelId: this.tunnelId,
+      source: 'local_agent'
+    };
+  }
+
+  async disconnect(skipAgentCall = false) {
     this.reading = false;
+
+    if (this.unsubscribeAgentRx) {
+      this.unsubscribeAgentRx();
+      this.unsubscribeAgentRx = null;
+    }
+
+    if (this.isLocalAgent && !skipAgentCall) {
+      await localHardwareAgentService.disconnect('optical');
+    }
+    this.isLocalAgent = false;
 
     if (this.tunnelId) {
       wsClient.send({

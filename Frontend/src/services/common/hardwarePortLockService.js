@@ -153,12 +153,13 @@ class HardwarePortLockService {
   /**
    * Release lock for a port
    */
-  releaseLock(portName) {
+  releaseLock(portName, stageId = null) {
     const portKey = extractPortIdentifier(portName);
     if (!portKey) return;
 
     const locks = this.getStoredLocks();
-    if (locks[portKey] && locks[portKey].tabId === this.tabId) {
+    const lock = locks[portKey];
+    if (lock && (lock.tabId === this.tabId || (stageId !== null && String(lock.stageId) === String(stageId)))) {
       delete locks[portKey];
       this.saveLocks(locks);
       this.broadcastMessage({ type: 'PORT_UNLOCKED', portKey });

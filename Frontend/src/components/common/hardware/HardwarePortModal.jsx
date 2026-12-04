@@ -23,6 +23,7 @@ export default function HardwarePortModal({
   onPairNewPort,
   onConnect,
   onDisconnect,
+  onResetPorts,
   config = {
     baudRate: '9600',
     dataBits: '8',
@@ -61,6 +62,8 @@ export default function HardwarePortModal({
     }
   };
 
+  const isDirectDeviceManagerMode = portOptions.some(o => o.isLocalAgentPort || o.isServerPort);
+
   return (
     <Modal
       isOpen={isOpen}
@@ -78,9 +81,24 @@ export default function HardwarePortModal({
       <div className="p-1">
         {/* Send/Receive on Comm. Channel (Image 2) */}
         <div className="mb-2 pb-2.5">
-          <label className="form-label fw-semibold text-dark d-block mb-1.5" style={{ fontSize: '11.5px' }}>
-            Send/Receive on Comm. Channel
-          </label>
+          <div className="d-flex align-items-center justify-content-between mb-1.5">
+            <label className="form-label fw-semibold text-dark mb-0" style={{ fontSize: '11.5px' }}>
+              Send/Receive on Comm. Channel
+            </label>
+            {onResetPorts && (
+              <button
+                type="button"
+                className="btn btn-link btn-sm p-0 text-danger text-decoration-none fw-semibold d-inline-flex align-items-center"
+                style={{ fontSize: '11px', gap: '4px' }}
+                onClick={onResetPorts}
+                disabled={checking}
+                title="Disconnect, clear cached ports, and choose a new COM port"
+              >
+                <i className="ti ti-refresh" style={{ fontSize: '12px' }}></i>
+                <span>Change / Clear Ports</span>
+              </button>
+            )}
+          </div>
           <div className="d-flex flex-row align-items-center" style={{ gap: '8px' }}>
             <div className="input-group input-group-sm flex-grow-1">
               <span className="input-group-text bg-white border-secondary-subtle text-muted px-2.5">
@@ -103,9 +121,11 @@ export default function HardwarePortModal({
                 ) : (
                   <option value="" disabled>No COM Port Detected on this System</option>
                 )}
-                <option value="__pair_new__">
-                  + Pair / Connect COM Port for this System...
-                </option>
+                {!isDirectDeviceManagerMode && (
+                  <option value="__pair_new__">
+                    + Pair / Connect COM Port for this System...
+                  </option>
+                )}
               </select>
             </div>
 
@@ -115,17 +135,17 @@ export default function HardwarePortModal({
                 className="btn btn-sm btn-success px-3 fw-semibold text-white shadow-xs d-inline-flex align-items-center justify-content-center text-nowrap flex-shrink-0"
                 style={{ gap: '6px', height: '34px', fontSize: '12px' }}
                 onClick={() => {
-                  if (!selectedPort && portOptions.length === 0) {
+                  if (!selectedPort && portOptions.length === 0 && !isDirectDeviceManagerMode) {
                     if (onPairNewPort) onPairNewPort();
                   } else if (onConnect) {
                     onConnect();
                   }
                 }}
-                disabled={checking}
+                disabled={checking || (portOptions.length === 0 && isDirectDeviceManagerMode)}
                 title={`Connect ${title}`}
               >
                 <i className={`ti ${checking ? 'ti-loader spin' : 'ti-plug'}`} style={{ fontSize: '13px' }}></i>
-                <span>{checking ? 'Connecting...' : (!selectedPort && portOptions.length === 0 ? 'Pair & Connect' : 'Connect Port')}</span>
+                <span>{checking ? 'Connecting...' : (!selectedPort && portOptions.length === 0 && !isDirectDeviceManagerMode ? 'Pair & Connect' : 'Connect Port')}</span>
               </button>
             ) : (
               <button
