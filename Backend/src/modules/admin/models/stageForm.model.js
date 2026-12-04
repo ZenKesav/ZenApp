@@ -118,7 +118,7 @@ const StageFormModel = {
 
         if (stage_number !== undefined && stage_number !== null && stage_number !== '') {
           const sNum = parseInt(stage_number, 10);
-          if (sNum === 7 || sNum === 9) {
+          if (sNum === 9) {
             sql += ` AND (stage_number = $${pIdx} OR stage_name ILIKE '%Body Print%')`;
             params.push(sNum);
             pIdx++;
@@ -149,8 +149,8 @@ const StageFormModel = {
     let list = memoryForms.map(parseFormRow);
     if (stage_number !== undefined && stage_number !== null && stage_number !== '') {
       const sNum = Number(stage_number);
-      if (sNum === 7 || sNum === 9) {
-        list = list.filter(f => Number(f.stage_number) === 7 || Number(f.stage_number) === 9 || (f.stage_name && f.stage_name.toLowerCase().includes('body print')));
+      if (sNum === 9) {
+        list = list.filter(f => Number(f.stage_number) === 9 || (f.stage_name && f.stage_name.toLowerCase().includes('body print')));
       } else {
         list = list.filter(f => Number(f.stage_number) === sNum);
       }
@@ -175,7 +175,7 @@ const StageFormModel = {
         const params = [];
         let pIdx = 1;
 
-        if (sNum === 7 || sNum === 9) {
+        if (sNum === 9) {
           sql += ` AND (stage_number = $${pIdx} OR stage_name ILIKE '%Body Print%')`;
           params.push(sNum);
           pIdx++;
@@ -202,7 +202,7 @@ const StageFormModel = {
     }
 
     const match = memoryForms.find(
-      f => (Number(f.stage_number) === sNum || (sNum === 9 && Number(f.stage_number) === 7) || (sNum === 7 && Number(f.stage_number) === 9)) &&
+      f => (Number(f.stage_number) === sNum || (sNum === 9 && Number(f.stage_number) === 7)) &&
            Boolean(f.assigned_operator_id) && f.status !== 'COMPLETED' && f.status !== 'DE-ACTIVE'
     );
     return match ? parseFormRow(match) : null;

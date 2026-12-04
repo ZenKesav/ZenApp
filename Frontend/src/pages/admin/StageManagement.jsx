@@ -745,8 +745,12 @@ export default function StageManagement() {
               <span>Stage Management</span>
             </h1>
           </div>
-          <button className="btn btn-primary btn-sm fw-semibold shadow-sm" onClick={() => setIsCreateOpen(true)}>
-            <i className="ti ti-plus me-1"></i> Create New Stage
+          <button
+            className="btn btn-primary btn-sm px-2.5 py-1"
+            style={{ fontSize: '13px', minHeight: '28px' }}
+            onClick={() => setIsCreateOpen(true)}
+          >
+            Create New Stage
           </button>
         </div>
       </div>

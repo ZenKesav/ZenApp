@@ -126,7 +126,7 @@ const Stage11Service = {
           time: r.created_at ? new Date(r.created_at).toLocaleTimeString() : 'N/A'
         }));
       }
-    } catch (_) {}
+    } catch (_) { }
 
     const records = await StageEngineService.getRecords(11, limit);
     return records.map(r => ({

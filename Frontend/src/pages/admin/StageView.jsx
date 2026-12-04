@@ -234,11 +234,15 @@ export default function StageView() {
     try {
       const userStages = getUserAssignedStages(op);
       if (userStages && userStages.some((s) => Number(s.id) === Number(sNum))) return true;
-    } catch (e) {}
+    } catch (e) { }
     return false;
   };
 
+  const isStage1 = Boolean(stage && Number(stage.stage_number) === 1);
+  const isStage2 = Boolean(stage && Number(stage.stage_number) === 2);
   const isStage4 = Boolean(stage && Number(stage.stage_number) === 4);
+  const isStage6 = Boolean(stage && Number(stage.stage_number) === 6);
+  const isStage7 = Boolean(stage && Number(stage.stage_number) === 7);
   const isStage8 = Boolean(stage && Number(stage.stage_number) === 8);
   const isStage9 = Boolean(stage && Number(stage.stage_number) === 9);
   const isStage10 = Boolean(stage && Number(stage.stage_number) === 10);
@@ -247,8 +251,11 @@ export default function StageView() {
     stage &&
     ((stage.stage_name && (stage.stage_name.toLowerCase().includes('body print') || stage.stage_name.toLowerCase().includes('inside print'))) ||
       Number(stage.stage_number) === 4 ||
-      Number(stage.stage_number) === 7 ||
       Number(stage.stage_number) === 9);
+  const isActualPrintSplitStage = Boolean(isStage1 || isStage2 || isStage6 || isStage7 || isStage10 || isStage11);
+  const hideMonthYear = Boolean(isStage1 || isStage2 || isStage4 || isStage6 || isStage7 || isStage8 || isStage10 || isStage11);
+  const hasPrintLayoutEditor = Boolean(isBodyPrintStage || isActualPrintSplitStage);
+  const isActualPrintOnlyStage = Boolean(isStage4 || isActualPrintSplitStage);
 
   // Open Create Work Order Modal
   const handleOpenCreateForm = () => {
@@ -365,35 +372,40 @@ export default function StageView() {
     try {
       const printConfigPayload = isBodyPrintStage
         ? {
-            variableTexts: newVariableTexts,
-            logos: newLogos,
-            qrCodes: newQrCodes,
+          variableTexts: newVariableTexts,
+          logos: newLogos,
+          qrCodes: newQrCodes,
+          actualPrintImageUrl: newActualPrintImage || null,
+          actualPrintImageName: newActualPrintImageName || '',
+          customLogoUrl: newLogos[0]?.url || null,
+          logoType: newLogos[0]?.url ? 'custom' : 'zenmeter',
+          logoPos: newLogos[0] ? { leftPercent: newLogos[0].leftPercent, topPercent: newLogos[0].topPercent } : null,
+          logoWidth: newLogos[0]?.width || 110,
+          qrValue: newQrCodes[0]?.value || '',
+          qrPos: newQrCodes[0] ? { leftPercent: newQrCodes[0].leftPercent, topPercent: newQrCodes[0].topPercent } : null,
+          qrSize: newQrCodes[0]?.size || 60,
+          brandTitle: 'ZenSmart®',
+          serialNo: `ZG0000${String((stageForms.length + 1) * 100 + 5).padStart(3, '0')}`,
+          imei: `86593108739${String(Date.now()).slice(-4)}`,
+          wanComm: 'WAN Comm. Cellular: 850/900/1800/2100/2300/2500 MHz',
+          meterTitle: '1Phase 2 Wire ac Static kWh Smart Meter',
+          voltageCurrent: '240V, 10-60A, 50Hz',
+          accuracyClass: 'Class-1, 27°C',
+          category: 'Cat-D1, W.P.',
+          meterType: 'Z1A02FP3',
+          propertyOf: `' ${newVariableTexts[0]?.text || 'Sample Meter'} '`,
+          loaNo: 'LOA-2026/089',
+          pulseConstant: '3200 imp/kWh',
+          mfgDate: hideMonthYear ? '' : (newMonthYear.trim() || ''),
+          manufacturer: 'Zenmeter Solutions Pvt Ltd., Bangalore, India',
+          bisText: 'For details of BIS certification please visit www.bis.gov.in'
+        }
+        : isActualPrintSplitStage
+          ? {
             actualPrintImageUrl: newActualPrintImage || null,
-            actualPrintImageName: newActualPrintImageName || '',
-            customLogoUrl: newLogos[0]?.url || null,
-            logoType: newLogos[0]?.url ? 'custom' : 'zenmeter',
-            logoPos: newLogos[0] ? { leftPercent: newLogos[0].leftPercent, topPercent: newLogos[0].topPercent } : null,
-            logoWidth: newLogos[0]?.width || 110,
-            qrValue: newQrCodes[0]?.value || '',
-            qrPos: newQrCodes[0] ? { leftPercent: newQrCodes[0].leftPercent, topPercent: newQrCodes[0].topPercent } : null,
-            qrSize: newQrCodes[0]?.size || 60,
-            brandTitle: 'ZenSmart®',
-            serialNo: `ZG0000${String((stageForms.length + 1) * 100 + 5).padStart(3, '0')}`,
-            imei: `86593108739${String(Date.now()).slice(-4)}`,
-            wanComm: 'WAN Comm. Cellular: 850/900/1800/2100/2300/2500 MHz',
-            meterTitle: '1Phase 2 Wire ac Static kWh Smart Meter',
-            voltageCurrent: '240V, 10-60A, 50Hz',
-            accuracyClass: 'Class-1, 27°C',
-            category: 'Cat-D1, W.P.',
-            meterType: 'Z1A02FP3',
-            propertyOf: `' ${newVariableTexts[0]?.text || 'Sample Meter'} '`,
-            loaNo: 'LOA-2026/089',
-            pulseConstant: '3200 imp/kWh',
-            mfgDate: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (newMonthYear.trim() || ''),
-            manufacturer: 'Zenmeter Solutions Pvt Ltd., Bangalore, India',
-            bisText: 'For details of BIS certification please visit www.bis.gov.in'
+            actualPrintImageName: newActualPrintImageName || ''
           }
-        : null;
+          : null;
       const finalPrintConfigPayload = isStage8
         ? { ...(printConfigPayload || {}), stage08FieldStatuses: newStage08FieldStatuses }
         : printConfigPayload;
@@ -404,7 +416,7 @@ export default function StageView() {
         stage_name: stage.stage_name,
         form_title: newFormTitle.trim(),
         batch_no: newBatchNo.trim(),
-        month_year: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (newMonthYear.trim() || ''),
+        month_year: hideMonthYear ? '' : (newMonthYear.trim() || ''),
         target_quantity: Number(newTargetQty) || 100,
         description: newDescription.trim(),
         print_config: finalPrintConfigPayload,
@@ -519,37 +531,45 @@ export default function StageView() {
     try {
       const { actualPrintSourceUrl: staleSourceUrl, actualPrintFileType: staleFileType, ...restEditPrintConfig } = editingForm.print_config || {};
       const actualPrintChanged = (editActualPrintImage || null) !== (editingForm.print_config?.actualPrintImageUrl || null);
+      const actualPrintMeta = actualPrintChanged
+        ? {
+          actualPrintSourceUrl: editActualPrintImage && /_preview\.(png|jpe?g)$/i.test(editActualPrintImage)
+            ? editActualPrintImage.replace(/_preview\.(png|jpe?g)$/i, '.pdf')
+            : (editActualPrintImage || null),
+          actualPrintFileType: editActualPrintImage && /_preview\.(png|jpe?g)$/i.test(editActualPrintImage)
+            ? 'application/pdf'
+            : staleFileType || null
+        }
+        : {
+          actualPrintSourceUrl: staleSourceUrl || null,
+          actualPrintFileType: staleFileType || null
+        };
       const updatedPrintConfig = isBodyPrintStage
         ? {
+          ...restEditPrintConfig,
+          ...actualPrintMeta,
+          variableTexts: editVariableTexts,
+          logos: editLogos,
+          qrCodes: editQrCodes,
+          actualPrintImageUrl: editActualPrintImage || null,
+          actualPrintImageName: editActualPrintImageName || '',
+          customLogoUrl: editLogos[0]?.url || null,
+          logoType: editLogos[0]?.url ? 'custom' : 'zenmeter',
+          logoPos: editLogos[0] ? { leftPercent: editLogos[0].leftPercent, topPercent: editLogos[0].topPercent } : null,
+          logoWidth: editLogos[0]?.width || 110,
+          qrValue: editQrCodes[0]?.value || '',
+          qrPos: editQrCodes[0] ? { leftPercent: editQrCodes[0].leftPercent, topPercent: editQrCodes[0].topPercent } : null,
+          customLogoText: editVariableTexts[0]?.text || '',
+          mfgDate: hideMonthYear ? '' : (editMonthYear.trim() || '')
+        }
+        : isActualPrintSplitStage
+          ? {
             ...restEditPrintConfig,
-            ...(actualPrintChanged
-              ? {
-                  actualPrintSourceUrl: editActualPrintImage && /_preview\.(png|jpe?g)$/i.test(editActualPrintImage)
-                    ? editActualPrintImage.replace(/_preview\.(png|jpe?g)$/i, '.pdf')
-                    : (editActualPrintImage || null),
-                  actualPrintFileType: editActualPrintImage && /_preview\.(png|jpe?g)$/i.test(editActualPrintImage)
-                    ? 'application/pdf'
-                    : staleFileType || null
-                }
-              : {
-                  actualPrintSourceUrl: staleSourceUrl || null,
-                  actualPrintFileType: staleFileType || null
-                }),
-            variableTexts: editVariableTexts,
-            logos: editLogos,
-            qrCodes: editQrCodes,
+            ...actualPrintMeta,
             actualPrintImageUrl: editActualPrintImage || null,
-            actualPrintImageName: editActualPrintImageName || '',
-            customLogoUrl: editLogos[0]?.url || null,
-            logoType: editLogos[0]?.url ? 'custom' : 'zenmeter',
-            logoPos: editLogos[0] ? { leftPercent: editLogos[0].leftPercent, topPercent: editLogos[0].topPercent } : null,
-            logoWidth: editLogos[0]?.width || 110,
-            qrValue: editQrCodes[0]?.value || '',
-            qrPos: editQrCodes[0] ? { leftPercent: editQrCodes[0].leftPercent, topPercent: editQrCodes[0].topPercent } : null,
-            customLogoText: editVariableTexts[0]?.text || '',
-            mfgDate: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (editMonthYear.trim() || '')
+            actualPrintImageName: editActualPrintImageName || ''
           }
-        : editingForm.print_config;
+          : editingForm.print_config;
       const finalPrintConfig = isStage8
         ? { ...(updatedPrintConfig || {}), mfgDate: '', stage08FieldStatuses: editStage08FieldStatuses }
         : updatedPrintConfig;
@@ -558,7 +578,7 @@ export default function StageView() {
       const res = await stageManagementService.updateForm(targetId, {
         form_title: editFormTitle.trim(),
         batch_no: editBatchNo.trim(),
-        month_year: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (editMonthYear.trim() || ''),
+        month_year: hideMonthYear ? '' : (editMonthYear.trim() || ''),
         target_quantity: Number(editTargetQty) || 100,
         description: editFormDescription.trim(),
         print_config: finalPrintConfig,
@@ -810,11 +830,10 @@ export default function StageView() {
         <div className="card-header bg-white py-2.5 px-3.5 border-bottom d-flex align-items-center justify-content-end">
           <button
             type="button"
-            className="btn btn-sm btn-primary fw-semibold d-inline-flex align-items-center gap-1.5 shadow-xs px-3 py-1.5"
+            className="btn btn-sm btn-primary"
             onClick={handleOpenCreateForm}
           >
-            <i className="ti ti-plus"></i>
-            <span>Create Work Order</span>
+            Create Work Order
           </button>
         </div>
 
@@ -830,10 +849,10 @@ export default function StageView() {
               </p>
               <button
                 type="button"
-                className="btn btn-sm btn-primary fw-semibold shadow-xs px-3 py-2"
+                className="btn btn-sm btn-primary"
                 onClick={handleOpenCreateForm}
               >
-                <i className="ti ti-plus me-1.5"></i>Create Work Order
+                Create Work Order
               </button>
             </div>
           ) : (
@@ -855,129 +874,127 @@ export default function StageView() {
                     .map((form, fIdx) => {
                       const actualIdx = (formsPage - 1) * formsPageSize + fIdx + 1;
                       return (
-                    <tr key={form.id || form.form_id || fIdx}>
-                      <td className="text-center text-secondary small fw-bold">{actualIdx}</td>
-                      <td>
-                        <span className="badge bg-light text-primary border font-mono fs-6 px-2.5 py-1.5 d-inline-flex align-items-center gap-1 shadow-2xs">
-                          <i className="ti ti-id-badge text-primary"></i>
-                          {form.form_id}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="small fw-semibold text-dark font-mono">{form.batch_no || 'BATCH-2026-01'}</div>
-                        {!isStage8 && !isStage10 && !isStage11 && form.month_year && (
-                          <div className="text-secondary font-mono" style={{ fontSize: '11px' }}>
-                            <i className="ti ti-calendar me-1 text-primary"></i>{form.month_year}
-                          </div>
-                        )}
-                        <div className="text-muted text-xs">
-                          Target: <strong>{form.target_quantity || 100}</strong> Meters
-                        </div>
-                      </td>
-                      <td>
-                        {form.assigned_operator_id ? (
-                          <div>
-                            <span className="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 font-sans d-inline-flex align-items-center gap-1">
-                              <i className="ti ti-check"></i>
-                              <span className="fw-semibold">
-                                Assigned (Stage #{stage.stage_number})
-                              </span>
+                        <tr key={form.id || form.form_id || fIdx}>
+                          <td className="text-center text-secondary small fw-bold">{actualIdx}</td>
+                          <td>
+                            <span className="badge bg-light text-primary border font-mono fs-6 px-2.5 py-1.5 d-inline-flex align-items-center gap-1 shadow-2xs">
+                              <i className="ti ti-id-badge text-primary"></i>
+                              {form.form_id}
                             </span>
-                            <div className="text-muted text-xs mt-0.5">
-                              Assigned by: {form.reassigned_by || form.assigned_by || 'Admin'}
+                          </td>
+                          <td>
+                            <div className="small fw-semibold text-dark font-mono">{form.batch_no || 'BATCH-2026-01'}</div>
+                            {!isStage8 && !isStage10 && !isStage11 && form.month_year && (
+                              <div className="text-secondary font-mono" style={{ fontSize: '11px' }}>
+                                <i className="ti ti-calendar me-1 text-primary"></i>{form.month_year}
+                              </div>
+                            )}
+                            <div className="text-muted text-xs">
+                              Target: <strong>{form.target_quantity || 100}</strong> Meters
                             </div>
-                          </div>
-                        ) : (
-                          <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2.5 py-1 font-sans">
-                            <i className="ti ti-clock me-1"></i>Unassigned
-                          </span>
-                        )}
-                      </td>
-                      <td>
-                        {(() => {
-                          const isActive = isFormActive(form);
-                          const isToggling = togglingStatusId === (form.id || form.form_id);
-                          return (
-                            <button
-                              type="button"
-                              onClick={() => handleToggleFormStatus(form)}
-                              disabled={isToggling}
-                              className={`btn btn-sm px-2.5 py-1 rounded-pill d-inline-flex align-items-center gap-1.5 fw-semibold shadow-2xs ${
-                                isActive
-                                  ? 'btn-success-subtle text-success border border-success-subtle'
-                                  : 'btn-secondary-subtle text-secondary border border-secondary-subtle'
-                              }`}
-                              style={{
-                                fontSize: '11.5px',
-                                cursor: isToggling ? 'not-allowed' : 'pointer',
-                                minWidth: '100px',
-                                justifyContent: 'center'
-                              }}
-                              title={isActive ? 'Click to De-activate' : 'Click to Activate'}
-                            >
-                              {isToggling ? (
-                                <span
-                                  className="spinner-border spinner-border-sm"
-                                  style={{ width: '0.75rem', height: '0.75rem' }}
-                                ></span>
+                          </td>
+                          <td>
+                            {form.assigned_operator_id ? (
+                              <div>
+                                <span className="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 font-sans d-inline-flex align-items-center gap-1">
+                                  <i className="ti ti-check"></i>
+                                  <span className="fw-semibold">
+                                    Assigned (Stage #{stage.stage_number})
+                                  </span>
+                                </span>
+                                <div className="text-muted text-xs mt-0.5">
+                                  Assigned by: {form.reassigned_by || form.assigned_by || 'Admin'}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2.5 py-1 font-sans">
+                                <i className="ti ti-clock me-1"></i>Unassigned
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            {(() => {
+                              const isActive = isFormActive(form);
+                              const isToggling = togglingStatusId === (form.id || form.form_id);
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleFormStatus(form)}
+                                  disabled={isToggling}
+                                  className={`btn btn-sm px-2.5 py-1 rounded-pill d-inline-flex align-items-center gap-1.5 fw-semibold shadow-2xs ${isActive
+                                      ? 'btn-success-subtle text-success border border-success-subtle'
+                                      : 'btn-secondary-subtle text-secondary border border-secondary-subtle'
+                                    }`}
+                                  style={{
+                                    fontSize: '11.5px',
+                                    cursor: isToggling ? 'not-allowed' : 'pointer',
+                                    minWidth: '100px',
+                                    justifyContent: 'center'
+                                  }}
+                                  title={isActive ? 'Click to De-activate' : 'Click to Activate'}
+                                >
+                                  {isToggling ? (
+                                    <span
+                                      className="spinner-border spinner-border-sm"
+                                      style={{ width: '0.75rem', height: '0.75rem' }}
+                                    ></span>
+                                  ) : (
+                                    <i
+                                      className={`ti ${isActive
+                                          ? 'ti-toggle-right text-success fs-5'
+                                          : 'ti-toggle-left text-muted fs-5'
+                                        }`}
+                                    ></i>
+                                  )}
+                                  <span>{isActive ? 'ACTIVE' : 'DE-ACTIVE'}</span>
+                                </button>
+                              );
+                            })()}
+                          </td>
+                          <td className="text-end pe-3">
+                            <div className="d-flex align-items-center justify-content-end gap-1">
+                              {form.assigned_operator_id ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-warning d-inline-flex align-items-center gap-1 px-2.5 py-1 font-sans fw-semibold"
+                                  onClick={() => handleQuickUnassign(form)}
+                                  title="Unassign Work Order"
+                                >
+                                  <i className="ti ti-user-x"></i>
+                                  <span>Unassign</span>
+                                </button>
                               ) : (
-                                <i
-                                  className={`ti ${
-                                    isActive
-                                      ? 'ti-toggle-right text-success fs-5'
-                                      : 'ti-toggle-left text-muted fs-5'
-                                  }`}
-                                ></i>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary d-inline-flex align-items-center gap-1 px-2.5 py-1 font-sans fw-semibold shadow-2xs"
+                                  onClick={() => handleAssignWorkOrder(form)}
+                                  title="Assign Work Order to Stage Operator"
+                                >
+                                  <i className="ti ti-user-plus"></i>
+                                  <span>Assign</span>
+                                </button>
                               )}
-                              <span>{isActive ? 'ACTIVE' : 'DE-ACTIVE'}</span>
-                            </button>
-                          );
-                        })()}
-                      </td>
-                      <td className="text-end pe-3">
-                        <div className="d-flex align-items-center justify-content-end gap-1">
-                          {form.assigned_operator_id ? (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-outline-warning d-inline-flex align-items-center gap-1 px-2.5 py-1 font-sans fw-semibold"
-                              onClick={() => handleQuickUnassign(form)}
-                              title="Unassign Work Order"
-                            >
-                              <i className="ti ti-user-x"></i>
-                              <span>Unassign</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-primary d-inline-flex align-items-center gap-1 px-2.5 py-1 font-sans fw-semibold shadow-2xs"
-                              onClick={() => handleAssignWorkOrder(form)}
-                              title="Assign Work Order to Stage Operator"
-                            >
-                              <i className="ti ti-user-plus"></i>
-                              <span>Assign</span>
-                            </button>
-                          )}
 
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 px-2 py-1 font-sans ms-1"
-                            onClick={() => handleOpenViewForm(form)}
-                            title="View Work Order"
-                          >
-                            <i className="ti ti-eye"></i>
-                          </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 px-2 py-1 font-sans ms-1"
+                                onClick={() => handleOpenViewForm(form)}
+                                title="View Work Order"
+                              >
+                                <i className="ti ti-eye"></i>
+                              </button>
 
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-action-delete border-0 text-danger ms-1"
-                            onClick={() => handleDeleteForm(form)}
-                            title="Delete Work Form"
-                          >
-                            <i className="ti ti-trash"></i>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-action-delete border-0 text-danger ms-1"
+                                onClick={() => handleDeleteForm(form)}
+                                title="Delete Work Form"
+                              >
+                                <i className="ti ti-trash"></i>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
                       );
                     })}
                 </tbody>
@@ -1007,13 +1024,12 @@ export default function StageView() {
           <div className="card-header bg-white py-3 px-3.5 border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2">
             <div className="d-flex align-items-center gap-2">
               <span
-                className={`badge px-2.5 py-1 font-mono ${
-                  workOrderMode === 'create'
+                className={`badge px-2.5 py-1 font-mono ${workOrderMode === 'create'
                     ? 'bg-primary text-white'
                     : workOrderMode === 'edit'
-                    ? 'bg-warning-subtle text-warning-emphasis border border-warning'
-                    : 'bg-info-subtle text-info-emphasis border border-info'
-                }`}
+                      ? 'bg-warning-subtle text-warning-emphasis border border-warning'
+                      : 'bg-info-subtle text-info-emphasis border border-info'
+                  }`}
               >
                 {workOrderMode.toUpperCase()}
               </span>
@@ -1050,11 +1066,11 @@ export default function StageView() {
             {/* 1. CREATE MODE */}
             {workOrderMode === 'create' && (
               <form onSubmit={handleCreateForm} className="m-0">
-                {isBodyPrintStage ? (
+                {hasPrintLayoutEditor ? (
                   <MeterInteractiveTextEditor
                     splitLayout={true}
-                    actualPrintOnly={isStage4}
-                    hideControls={isStage4}
+                    actualPrintOnly={isActualPrintOnlyStage}
+                    hideControls={isActualPrintOnlyStage}
                     variableTexts={newVariableTexts}
                     onChangeTexts={setNewVariableTexts}
                     logos={newLogos}
@@ -1066,92 +1082,162 @@ export default function StageView() {
                     actualPrintImageName={newActualPrintImageName}
                     onChangeActualPrintImageName={setNewActualPrintImageName}
                     leftTopContent={
-                      <div>
-                        <div className="row g-2 mb-2">
-                          <div className="col-md-5">
-                            <label className="form-label fw-semibold text-dark small mb-1">Work ID / Form ID *</label>
-                            <input
-                              type="text"
-                              className="form-control form-control-sm font-mono fw-bold text-primary"
-                              value={newFormId}
-                              onChange={(e) => setNewFormId(e.target.value)}
-                              placeholder="e.g. WORK-STG9-001"
-                              required
-                            />
-                            <small className="text-muted text-xs">Stage-wise unique Work ID</small>
-                          </div>
-                          <div className="col-md-7">
-                            <label className="form-label fw-semibold text-dark small mb-1">Form / Work Title *</label>
-                            <input
-                              type="text"
-                              className="form-control form-control-sm"
-                              value={newFormTitle}
-                              onChange={(e) => setNewFormTitle(e.target.value)}
-                              placeholder="e.g. Meter Box Body Print Work Order"
-                              required
-                            />
-                          </div>
-                        </div>
-
-                        <div className="row g-2 mb-2">
-                          <div className="col-md-5">
-                            <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Production Batch No *</label>
-                            <input
-                              type="text"
-                              className="form-control form-control-sm font-mono"
-                              value={newBatchNo}
-                              onChange={(e) => setNewBatchNo(e.target.value)}
-                              placeholder="e.g. BATCH-2026-01"
-                              required
-                            />
-                          </div>
-                          <div className="col-md-7">
-                            <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Target Quantity (Meters) *</label>
-                            <input
-                              type="number"
-                              min="1"
-                              className="form-control form-control-sm"
-                              value={newTargetQty}
-                              onChange={(e) => setNewTargetQty(e.target.value)}
-                              required
-                            />
-                          </div>
-                        </div>
-
-                        {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                      isActualPrintSplitStage ? (
+                        <div>
                           <div className="row g-2 mb-2">
-                            <div className="col-md-5">
-                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Month and Year</label>
+                            <div className="col-12 col-md-6">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Work ID / Form ID *</label>
+                              <input
+                                type="text"
+                                className="form-control form-control-sm font-mono fw-bold text-primary"
+                                value={newFormId}
+                                onChange={(e) => setNewFormId(e.target.value)}
+                                placeholder={`e.g. WORK-STG${stage?.stage_number || 1}-001`}
+                                required
+                              />
+                            </div>
+                            <div className="col-12 col-md-6">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Batch No *</label>
                               <input
                                 type="text"
                                 className="form-control form-control-sm font-mono"
-                                value={newMonthYear}
-                                onChange={(e) => setNewMonthYear(e.target.value)}
-                                placeholder="MM/YYYY"
+                                value={newBatchNo}
+                                onChange={(e) => setNewBatchNo(e.target.value)}
+                                placeholder="e.g. BATCH-2026-01"
+                                required
                               />
                             </div>
                           </div>
-                        )}
-                      </div>
+
+                          <div className="row g-2 mb-2">
+                            <div className="col-12 col-md-6">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Form Title *</label>
+                              <input
+                                type="text"
+                                className="form-control form-control-sm"
+                                value={newFormTitle}
+                                onChange={(e) => setNewFormTitle(e.target.value)}
+                                placeholder={`e.g. ${stage?.stage_name || 'Stage'} Work Order`}
+                                required
+                              />
+                            </div>
+                            <div className="col-12 col-md-6">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Target Quantity *</label>
+                              <input
+                                type="number"
+                                min="1"
+                                className="form-control form-control-sm"
+                                value={newTargetQty}
+                                onChange={(e) => setNewTargetQty(e.target.value)}
+                                required
+                              />
+                            </div>
+                          </div>
+
+                          <div className="row g-2 mb-2">
+                            <div className="col-12">
+                              <label className="form-label fw-semibold text-dark small mb-1">Description</label>
+                              <textarea
+                                className="form-control form-control-sm"
+                                rows={2}
+                                value={newDescription}
+                                onChange={(e) => setNewDescription(e.target.value)}
+                                placeholder="Enter work order description..."
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <div className="row g-2 mb-2">
+                            <div className="col-md-5">
+                              <label className="form-label fw-semibold text-dark small mb-1">Work ID / Form ID *</label>
+                              <input
+                                type="text"
+                                className="form-control form-control-sm font-mono fw-bold text-primary"
+                                value={newFormId}
+                                onChange={(e) => setNewFormId(e.target.value)}
+                                placeholder="e.g. WORK-STG9-001"
+                                required
+                              />
+                              <small className="text-muted text-xs">Stage-wise unique Work ID</small>
+                            </div>
+                            <div className="col-md-7">
+                              <label className="form-label fw-semibold text-dark small mb-1">Form / Work Title *</label>
+                              <input
+                                type="text"
+                                className="form-control form-control-sm"
+                                value={newFormTitle}
+                                onChange={(e) => setNewFormTitle(e.target.value)}
+                                placeholder="e.g. Meter Box Body Print Work Order"
+                                required
+                              />
+                            </div>
+                          </div>
+
+                          <div className="row g-2 mb-2">
+                            <div className="col-md-5">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Production Batch No *</label>
+                              <input
+                                type="text"
+                                className="form-control form-control-sm font-mono"
+                                value={newBatchNo}
+                                onChange={(e) => setNewBatchNo(e.target.value)}
+                                placeholder="e.g. BATCH-2026-01"
+                                required
+                              />
+                            </div>
+                            <div className="col-md-7">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Target Quantity (Meters) *</label>
+                              <input
+                                type="number"
+                                min="1"
+                                className="form-control form-control-sm"
+                                value={newTargetQty}
+                                onChange={(e) => setNewTargetQty(e.target.value)}
+                                required
+                              />
+                            </div>
+                          </div>
+
+                          {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                            <div className="row g-2 mb-2">
+                              <div className="col-md-5">
+                                <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Month and Year</label>
+                                <input
+                                  type="text"
+                                  className="form-control form-control-sm font-mono"
+                                  value={newMonthYear}
+                                  onChange={(e) => setNewMonthYear(e.target.value)}
+                                  placeholder="MM/YYYY"
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
                     }
                     leftBottomContent={
-                      <div className="d-flex align-items-center justify-content-end pt-3 border-top mt-2">
+                      <div className="d-flex align-items-center justify-content-end gap-2 pt-3 border-top mt-2">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-light"
+                          onClick={() => setWorkOrderMode(null)}
+                        >
+                          Cancel
+                        </button>
                         <button
                           type="submit"
-                          className="btn btn-sm btn-primary px-4 py-1.5 fw-bold d-inline-flex align-items-center gap-1.5 rounded-2 shadow-xs"
+                          className="btn btn-sm btn-primary"
                           disabled={formSubmitting}
-                          style={{ minHeight: '36px' }}
                         >
                           {formSubmitting ? (
                             <>
-                              <span className="spinner-border spinner-border-sm"></span>
-                              <span>Creating Work Order...</span>
+                              <span className="spinner-border spinner-border-sm me-1"></span>
+                              <span>Creating...</span>
                             </>
                           ) : (
-                            <>
-                              <i className="ti ti-plus fs-6"></i>
-                              <span>Create Work Order</span>
-                            </>
+                            'Create Work Order'
                           )}
                         </button>
                       </div>
@@ -1264,11 +1350,11 @@ export default function StageView() {
             {/* 2. EDIT MODE (Order ID non-editable / read-only) */}
             {workOrderMode === 'edit' && editingForm && (
               <form onSubmit={handleEditForm} className="m-0">
-                {isBodyPrintStage ? (
+                {hasPrintLayoutEditor ? (
                   <MeterInteractiveTextEditor
                     splitLayout={true}
-                    actualPrintOnly={isStage4}
-                    hideControls={isStage4}
+                    actualPrintOnly={isActualPrintOnlyStage}
+                    hideControls={isActualPrintOnlyStage}
                     variableTexts={editVariableTexts}
                     onChangeTexts={setEditVariableTexts}
                     logos={editLogos}
@@ -1281,75 +1367,149 @@ export default function StageView() {
                     onChangeActualPrintImageName={setEditActualPrintImageName}
                     workOrderId={editFormId}
                     leftTopContent={
-                      <div>
-                        <div className="row g-2 mb-2">
-                          <div className="col-md-5">
-                            <label className="form-label fw-semibold text-dark small mb-1">
-                              Work ID (Read-only) <span className="text-danger">*</span>
-                            </label>
-                            <input
-                              type="text"
-                              className="form-control form-control-sm font-mono fw-bold bg-light text-muted"
-                              value={editFormId}
-                              disabled
-                              readOnly
-                            />
-                            <small className="text-muted text-xs">Work ID cannot be changed</small>
-                          </div>
-                          <div className="col-md-7">
-                            <label className="form-label fw-semibold text-dark small mb-1">Form / Work Title *</label>
-                            <input
-                              type="text"
-                              className="form-control form-control-sm"
-                              value={editFormTitle}
-                              onChange={(e) => setEditFormTitle(e.target.value)}
-                              required
-                            />
-                          </div>
-                        </div>
-
-                        <div className="row g-2 mb-2">
-                          <div className="col-md-5">
-                            <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Production Batch No *</label>
-                            <input
-                              type="text"
-                              className="form-control form-control-sm font-mono"
-                              value={editBatchNo}
-                              onChange={(e) => setEditBatchNo(e.target.value)}
-                              required
-                            />
-                          </div>
-                          <div className="col-md-7">
-                            <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Target Quantity (Meters) *</label>
-                            <input
-                              type="number"
-                              min="1"
-                              className="form-control form-control-sm"
-                              value={editTargetQty}
-                              onChange={(e) => setEditTargetQty(e.target.value)}
-                              required
-                            />
-                          </div>
-                        </div>
-
-                        {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                      isActualPrintSplitStage ? (
+                        <div>
                           <div className="row g-2 mb-2">
-                            <div className="col-md-5">
-                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Month and Year</label>
+                            <div className="col-12 col-md-6">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">
+                                Work ID (Read-only) <span className="text-danger">*</span>
+                              </label>
+                              <input
+                                type="text"
+                                className="form-control form-control-sm font-mono fw-bold bg-light text-muted"
+                                value={editFormId}
+                                disabled
+                                readOnly
+                              />
+                              <small className="text-muted text-xs">Work ID cannot be changed</small>
+                            </div>
+                            <div className="col-12 col-md-6">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Batch No *</label>
                               <input
                                 type="text"
                                 className="form-control form-control-sm font-mono"
-                                value={editMonthYear}
-                                onChange={(e) => setEditMonthYear(e.target.value)}
-                                placeholder="MM/YYYY"
+                                value={editBatchNo}
+                                onChange={(e) => setEditBatchNo(e.target.value)}
+                                required
                               />
                             </div>
                           </div>
-                        )}
-                      </div>
+
+                          <div className="row g-2 mb-2">
+                            <div className="col-12 col-md-6">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Form Title *</label>
+                              <input
+                                type="text"
+                                className="form-control form-control-sm"
+                                value={editFormTitle}
+                                onChange={(e) => setEditFormTitle(e.target.value)}
+                                required
+                              />
+                            </div>
+                            <div className="col-12 col-md-6">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Target Quantity *</label>
+                              <input
+                                type="number"
+                                min="1"
+                                className="form-control form-control-sm"
+                                value={editTargetQty}
+                                onChange={(e) => setEditTargetQty(e.target.value)}
+                                required
+                              />
+                            </div>
+                          </div>
+
+                          <div className="row g-2 mb-2">
+                            <div className="col-12">
+                              <label className="form-label fw-semibold text-dark small mb-1">Description</label>
+                              <textarea
+                                className="form-control form-control-sm"
+                                rows={2}
+                                value={editFormDescription}
+                                onChange={(e) => setEditFormDescription(e.target.value)}
+                                placeholder="Enter work order description..."
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <div className="row g-2 mb-2">
+                            <div className="col-md-5">
+                              <label className="form-label fw-semibold text-dark small mb-1">
+                                Work ID (Read-only) <span className="text-danger">*</span>
+                              </label>
+                              <input
+                                type="text"
+                                className="form-control form-control-sm font-mono fw-bold bg-light text-muted"
+                                value={editFormId}
+                                disabled
+                                readOnly
+                              />
+                              <small className="text-muted text-xs">Work ID cannot be changed</small>
+                            </div>
+                            <div className="col-md-7">
+                              <label className="form-label fw-semibold text-dark small mb-1">Form / Work Title *</label>
+                              <input
+                                type="text"
+                                className="form-control form-control-sm"
+                                value={editFormTitle}
+                                onChange={(e) => setEditFormTitle(e.target.value)}
+                                required
+                              />
+                            </div>
+                          </div>
+
+                          <div className="row g-2 mb-2">
+                            <div className="col-md-5">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Production Batch No *</label>
+                              <input
+                                type="text"
+                                className="form-control form-control-sm font-mono"
+                                value={editBatchNo}
+                                onChange={(e) => setEditBatchNo(e.target.value)}
+                                required
+                              />
+                            </div>
+                            <div className="col-md-7">
+                              <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Target Quantity (Meters) *</label>
+                              <input
+                                type="number"
+                                min="1"
+                                className="form-control form-control-sm"
+                                value={editTargetQty}
+                                onChange={(e) => setEditTargetQty(e.target.value)}
+                                required
+                              />
+                            </div>
+                          </div>
+
+                          {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                            <div className="row g-2 mb-2">
+                              <div className="col-md-5">
+                                <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Month and Year</label>
+                                <input
+                                  type="text"
+                                  className="form-control form-control-sm font-mono"
+                                  value={editMonthYear}
+                                  onChange={(e) => setEditMonthYear(e.target.value)}
+                                  placeholder="MM/YYYY"
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
                     }
                     leftBottomContent={
-                      <div className="d-flex align-items-center justify-content-end pt-3 border-top mt-2">
+                      <div className="d-flex align-items-center justify-content-end gap-2 pt-3 border-top mt-2">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-light"
+                          onClick={() => setWorkOrderMode(null)}
+                        >
+                          Cancel
+                        </button>
                         <button
                           type="submit"
                           className="btn btn-sm btn-primary px-4 py-1.5 fw-bold d-inline-flex align-items-center gap-1.5 rounded-2 shadow-xs"
@@ -1502,7 +1662,7 @@ export default function StageView() {
                       <span className="text-muted small d-block mb-1">Batch & Target:</span>
                       <span className="text-dark fs-6 fw-semibold">{viewingForm.batch_no || '-'}</span>
                       <span className="text-secondary fs-6 ms-2">{viewingForm.target_quantity || 0} Meters</span>
-                      {!isStage8 && !isStage10 && !isStage11 && viewingForm.month_year && (
+                      {!hideMonthYear && viewingForm.month_year && (
                         <div className="text-muted mt-1" style={{ fontSize: '11.5px' }}>
                           <i className="ti ti-calendar me-1 text-primary"></i>Mfg Date: {viewingForm.month_year}
                         </div>
@@ -1570,11 +1730,10 @@ export default function StageView() {
                             <div className="d-flex align-items-center justify-content-between gap-3 border-bottom px-2 py-2">
                               <span className="fs-6 fw-normal text-dark">{label}</span>
                               <span
-                                className={`badge fs-6 ${
-                                  isActive
+                                className={`badge fs-6 ${isActive
                                     ? 'bg-success-subtle text-success border border-success-subtle'
                                     : 'bg-secondary-subtle text-secondary border'
-                                }`}
+                                  }`}
                               >
                                 {isActive ? 'Active' : 'Inactive'}
                               </span>
@@ -1586,11 +1745,11 @@ export default function StageView() {
                   </div>
                 )}
 
-                {isBodyPrintStage && viewingForm.print_config && (
+                {hasPrintLayoutEditor && viewingForm.print_config && (
                   <div className="pb-3 mb-3">
                     <MeterInteractiveTextEditor
                       readOnly={true}
-                      actualPrintOnly={isStage4}
+                      actualPrintOnly={isActualPrintOnlyStage}
                       variableTexts={viewingForm.print_config.variableTexts || []}
                       logos={viewingForm.print_config.logos || []}
                       qrCodes={viewingForm.print_config.qrCodes || []}

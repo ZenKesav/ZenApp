@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { jigService, meterService, stageManagementService, stage09Service } from '../../../services/apiServices';
-import { stage08Service } from '../../../services/stages/stage08.service';
 import StatusBadge from '../../../components/common/StatusBadge/StatusBadge';
 import { Button, Input, Modal, SkeletonTable, Pagination, TableFilterBar, TableFilterSelect, TableStatusSelect } from '../../../components/CommonComponents';
 import { useSearchParams, useNavigate } from 'react-router-dom';
@@ -32,7 +31,7 @@ export default function ProductionOverview() {
     try {
       const sessionVal = sessionStorage.getItem('zenmeter_selected_stage_id');
       if (sessionVal && sessionVal !== 'all') return String(sessionVal);
-    } catch (e) {}
+    } catch (e) { }
     if (assignedStageNumbers.length > 0) return assignedStageNumbers[0];
     if (user?.stage_id) return String(user.stage_id);
     return '9';
@@ -168,32 +167,21 @@ export default function ProductionOverview() {
       params.operator_id = user.employee_id || user.user_name || user.id;
     }
 
-    const shouldFetchJig = !stageFilter || (String(stageFilter) !== '9' && String(stageFilter) !== '7' && String(stageFilter) !== '8');
+    const shouldFetchJig = !stageFilter || (String(stageFilter) !== '9' && String(stageFilter) !== '7');
     const shouldFetchStage09 = !stageFilter || String(stageFilter) === '9' || String(stageFilter) === '7';
-    const shouldFetchStage08 = !stageFilter || String(stageFilter) === '8';
 
     try {
-      const [jigRes, stg9Res, stg8Res] = await Promise.all([
+      const [jigRes, stg9Res] = await Promise.all([
         shouldFetchJig ? jigService.getJigRecords(params).catch(() => []) : Promise.resolve([]),
         shouldFetchStage09
           ? stage09Service
-              .getAllRecords({
-                role_type: 'OPERATOR',
-                ...(stageFilter ? { stage_id: stageFilter } : {}),
-                ...(search ? { search } : {}),
-                ...(statusFilter ? { status: statusFilter } : {})
-              })
-              .catch(() => ({ data: [] }))
-          : Promise.resolve({ data: [] }),
-        shouldFetchStage08
-          ? stage08Service
-              .getRecords({
-                role_type: 'OPERATOR',
-                ...(isOperator && params.operator_id ? { operator_id: params.operator_id } : {}),
-                ...(search ? { search } : {}),
-                ...(statusFilter ? { status: statusFilter } : {})
-              })
-              .catch(() => ({ data: [] }))
+            .getAllRecords({
+              role_type: 'OPERATOR',
+              ...(stageFilter ? { stage_id: stageFilter } : {}),
+              ...(search ? { search } : {}),
+              ...(statusFilter ? { status: statusFilter } : {})
+            })
+            .catch(() => ({ data: [] }))
           : Promise.resolve({ data: [] })
       ]);
 
@@ -207,14 +195,8 @@ export default function ProductionOverview() {
           _recordType: 'stage09',
           stage_id: r.stage_id || 9
         }));
-        const stg8Data = (Array.isArray(stg8Res) ? stg8Res : (stg8Res?.data || stg8Res?.records || [])).map(r => ({
-          ...r,
-          _recordType: 'stage08',
-          stage_id: 8,
-          stage_name: r.stage_name || 'PVC Seal (Tag)'
-        }));
 
-        const combined = [...stg8Data, ...stg9Data, ...jigData].sort((a, b) => {
+        const combined = [...stg9Data, ...jigData].sort((a, b) => {
           const tA = a.created_at ? new Date(a.created_at).getTime() : 0;
           const tB = b.created_at ? new Date(b.created_at).getTime() : 0;
           return tB - tA;
@@ -294,8 +276,7 @@ export default function ProductionOverview() {
 
   // Filter records by operator, stage & search term
   const filteredRecords = jigRecords.filter(rec => {
-    const isStage08Rec = rec._recordType === 'stage08' || String(rec.stage_id) === '8';
-    const isStage09Rec = !isStage08Rec && (rec._recordType === 'stage09' || Boolean(rec.meter_serial_no));
+    const isStage09Rec = rec._recordType === 'stage09' || Boolean(rec.meter_serial_no);
 
     // 0. Strict role filter: Stage Production shows ONLY Operator data (exclude Supervisor & QC records)
     const recRoleUpper = String(rec.user_role || rec.operator_role || 'OPERATOR').toUpperCase();
@@ -326,7 +307,7 @@ export default function ProductionOverview() {
     }
 
     // 2. Stage filter
-    const recStageStr = String(rec.stage_id || rec.stage_number || rec.stage || (isStage08Rec ? '8' : isStage09Rec ? '9' : '4'));
+    const recStageStr = String(rec.stage_id || rec.stage_number || rec.stage || (isStage09Rec ? '9' : '4'));
 
     if (stageFilter) {
       if (recStageStr !== String(stageFilter)) {
@@ -350,10 +331,8 @@ export default function ProductionOverview() {
       (rec.cycle_uuid && rec.cycle_uuid.toLowerCase().includes(term)) ||
       (rec.work_id && rec.work_id.toLowerCase().includes(term)) ||
       (rec.meter_serial_no && rec.meter_serial_no.toLowerCase().includes(term)) ||
-      (rec.uid && String(rec.uid).toLowerCase().includes(term)) ||
       (rec.imei_no && String(rec.imei_no).toLowerCase().includes(term)) ||
       (rec.nic_sr_no && String(rec.nic_sr_no).toLowerCase().includes(term)) ||
-      (rec.scanned_nic && String(rec.scanned_nic).toLowerCase().includes(term)) ||
       (rec.operator_id && rec.operator_id.toLowerCase().includes(term)) ||
       (rec.operator_display && rec.operator_display.toLowerCase().includes(term)) ||
       hasChannelMatch
@@ -364,11 +343,8 @@ export default function ProductionOverview() {
   const paginatedRecords = filteredRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const isStage9Selected = String(stageFilter) === '9' || String(stageFilter) === '7';
-  const isStage8Selected = String(stageFilter) === '8';
-  const isStage4Selected = String(stageFilter) === '4';
-  const isMinimalProductionTitle = isStage4Selected || isStage8Selected;
   const isAllStagesView = !stageFilter;
-  const overviewColCount = isStage9Selected ? 9 : isStage8Selected ? 8 : (isAllStagesView ? 7 : 8);
+  const overviewColCount = isStage9Selected ? 9 : (isAllStagesView ? 7 : 8);
 
   const formatDate = (dateStr) => {
     if (!dateStr) return '-';
@@ -390,11 +366,10 @@ export default function ProductionOverview() {
   };
 
   const handleOpenDetailsPage = (rec) => {
-    const isStage08Rec = rec._recordType === 'stage08' || String(rec.stage_id) === '8';
-    const isStage09Rec = !isStage08Rec && (rec._recordType === 'stage09' || Boolean(rec.meter_serial_no));
-    const recId = rec.id || rec.record_id || rec.cycle_id || rec.cycle_uuid;
-    const recType = isStage08Rec ? 'stage08' : isStage09Rec ? 'stage09' : 'jig';
-    const recStage = rec.stage_id || stageFilter || (isStage08Rec ? 8 : isStage09Rec ? 9 : 4);
+    const isStage09Rec = rec._recordType === 'stage09' || Boolean(rec.meter_serial_no);
+    const recId = rec.id || rec.cycle_id || rec.cycle_uuid;
+    const recType = isStage09Rec ? 'stage09' : 'jig';
+    const recStage = rec.stage_id || stageFilter || (isStage09Rec ? 9 : 4);
     navigate(`/stage-production/details-view/${encodeURIComponent(recId)}?type=${recType}&stage=${recStage}`, {
       state: {
         record: rec,
@@ -411,15 +386,13 @@ export default function ProductionOverview() {
       <div className="row mb-4">
         <div className="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
           <div>
-            <h1 className={`${isMinimalProductionTitle ? 'fs-4' : 'fs-3'} mb-0 fw-bold text-dark d-flex align-items-center gap-2`}>
-              {!isMinimalProductionTitle && <i className="ti ti-cpu text-primary"></i>}
-              {isMinimalProductionTitle
-                ? 'Production View'
-                : stageFilter
-                  ? `Stage ${stageFilter} Production View`
-                  : !isFullAccess && assignedStageNumbers.length > 0
-                    ? 'Assigned Stages Production View'
-                    : 'All Factory Production Stages'}
+            <h1 className="fs-3 mb-0 fw-bold text-dark d-flex align-items-center gap-2">
+              <i className="ti ti-cpu text-primary"></i>
+              {stageFilter
+                ? `Stage ${stageFilter} Production View`
+                : !isFullAccess && assignedStageNumbers.length > 0
+                  ? 'Assigned Stages Production View'
+                  : 'All Factory Production Stages'}
             </h1>
           </div>
         </div>
@@ -521,32 +494,12 @@ export default function ProductionOverview() {
                     <th>Status</th>
                     <th className="text-end pe-4">Action</th>
                   </tr>
-                ) : isStage8Selected ? (
-                  <tr>
-                    <th style={{ width: '60px' }} className="text-center">S.No</th>
-                    <th>Meter Serial No</th>
-                    <th>UID</th>
-                    <th>IMEI No</th>
-                    <th>NIC Sr.No</th>
-                    <th>Status</th>
-                    <th>Saved Timestamp</th>
-                    <th className="text-end pe-4">Action</th>
-                  </tr>
                 ) : (
                   <tr>
                     <th style={{ width: '60px' }} className="text-center">S.No</th>
                     <th>Cycle / Work ID</th>
-                    {isStage4Selected ? (
-                      <>
-                        <th>QR Status</th>
-                        <th>Print Status</th>
-                      </>
-                    ) : (
-                      <>
-                        <th>Current Stage</th>
-                        {!isAllStagesView && <th>Details / Channels</th>}
-                      </>
-                    )}
+                    <th>Current Stage</th>
+                    {!isAllStagesView && <th>Details / Channels</th>}
                     <th>Operator / User</th>
                     <th>Status</th>
                     <th>Saved Timestamp</th>
@@ -558,52 +511,7 @@ export default function ProductionOverview() {
                 {paginatedRecords.length > 0 ? (
                   paginatedRecords.map((r, index) => {
                     const serialNoIndex = (currentPage - 1) * pageSize + index + 1;
-                    const isStage08Rec = r._recordType === 'stage08' || String(r.stage_id) === '8';
-                    const isStage09Rec = !isStage08Rec && (r._recordType === 'stage09' || Boolean(r.meter_serial_no));
-
-                    if (isStage8Selected && isStage08Rec) {
-                      const recStatus = String(r.test_status || r.status || 'PASS').toUpperCase();
-                      const isFail = recStatus === 'FAIL';
-                      const isDup = recStatus === 'DUPLICATE';
-                      return (
-                        <tr key={r.id || `stg8-${index}`}>
-                          <td className="text-center fw-bold text-muted">{serialNoIndex}</td>
-                          <td className="fw-bold text-dark font-mono">
-                            {r.meter_serial_no || '-'}
-                          </td>
-                          <td className="font-mono text-dark">
-                            {r.uid || '-'}
-                          </td>
-                          <td className="font-mono text-dark fw-semibold">
-                            {r.imei_no || '-'}
-                          </td>
-                          <td className="font-mono text-dark">
-                            {r.nic_sr_no || r.scanned_nic || '-'}
-                          </td>
-                          <td>
-                            <span
-                              className={`fw-bold d-inline-flex align-items-center gap-1 ${isFail ? 'text-danger' : isDup ? '' : 'text-success'}`}
-                              style={isDup ? { color: '#d97706' } : undefined}
-                            >
-                              <i className={`ti ${isFail ? 'ti-circle-x' : isDup ? 'ti-alert-triangle' : 'ti-circle-check'}`}></i>
-                              {recStatus}
-                            </span>
-                          </td>
-                          <td className="small text-muted font-mono">
-                            {formatDate(r.created_at)}
-                          </td>
-                          <td className="text-end pe-4">
-                            <button
-                              className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 fw-semibold px-3"
-                              onClick={() => handleOpenDetailsPage(r)}
-                            >
-                              <i className="ti ti-eye fs-6"></i>
-                              View
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    }
+                    const isStage09Rec = r._recordType === 'stage09' || Boolean(r.meter_serial_no);
 
                     if (isStage9Selected && isStage09Rec) {
                       return (
@@ -614,10 +522,10 @@ export default function ProductionOverview() {
                               {r.work_id || activeWorkForm?.form_id || 'WORK-STG9-001'}
                             </span>
                           </td>
-                          <td className="fw-bold text-dark font-mono">
+                          <td className="fw-bold text-primary font-mono">
                             {r.meter_serial_no || '-'}
                           </td>
-                          <td className="font-mono text-dark fw-semibold">
+                          <td className="font-mono text-success fw-semibold">
                             {r.imei_no || '-'}
                           </td>
                           <td className="font-mono text-dark">
@@ -662,82 +570,40 @@ export default function ProductionOverview() {
                     const passedCnt = r.passed_channels !== undefined ? r.passed_channels : (r.channels || []).filter(c => c.status === 'PASS').length;
                     const totalCnt = r.total_channels || 8;
                     const stageLabel = formatStageDisplay(
-                      r.stage_id || (isStage08Rec ? 8 : isStage09Rec ? 9 : 4),
+                      r.stage_id || (isStage09Rec ? 9 : 4),
                       r.stage_name,
-                      isStage08Rec ? 'PVC Seal (Tag)' : isStage09Rec ? 'Meter Box Body Print' : 'NIC Card Inside Print'
+                      isStage09Rec ? 'Meter Box Body Print' : 'NIC Card Inside Print'
                     );
 
                     return (
                       <tr key={r.id || r.cycle_uuid || `cycle-${index}`}>
                         <td className="text-center fw-bold text-muted">{serialNoIndex}</td>
                         <td>
-                          <span className="text-dark fw-bold font-mono">
-                            {(isStage09Rec || isStage08Rec)
-                              ? (r.work_id || activeWorkForm?.form_id || (isStage08Rec ? 'WORK-STG8-001' : 'WORK-STG9-001'))
+                          <span className="badge bg-light text-primary border font-mono px-2.5 py-1">
+                            {isStage09Rec
+                              ? (r.work_id || activeWorkForm?.form_id || 'WORK-STG9-001')
                               : (r.cycle_uuid || `ZMRJIG${String(r.cycle_id || 1).padStart(4, '0')}`)}
                           </span>
                         </td>
-                        {isStage4Selected && !isStage09Rec ? (() => {
-                          const cards = r.nic_cards || r.channels || [];
-                          const totalCards = cards.length || r.connected_count || passedCnt || 8;
-                          const printedCnt = r.printed_count !== undefined
-                            ? r.printed_count
-                            : cards.filter(cd => cd.is_printed || cd.is_print_verified).length;
-                          const qrValCnt = r.qr_validated_count !== undefined
-                            ? r.qr_validated_count
-                            : cards.filter(cd => cd.is_qr_validated).length;
-
-                          const getFractionText = (cnt, total, zeroLabel) => {
-                            if (total > 0 && cnt >= total) {
-                              return (
-                                <span className="text-success font-mono fw-bold">
-                                  {cnt}/{total}
-                                </span>
-                              );
-                            }
-                            if (cnt > 0) {
-                              return (
-                                <span className="text-danger font-mono fw-bold">
-                                  {cnt}/{total}
-                                </span>
-                              );
-                            }
-                            return (
-                              <span className="text-warning-emphasis fw-semibold">
-                                {zeroLabel}
+                        <td>
+                          <div className="d-inline-flex align-items-center gap-1.5 fw-semibold text-dark">
+                            <i className={`ti ${isStage09Rec ? 'ti-printer' : 'ti-cpu'} text-primary fs-6`}></i>
+                            <span>{stageLabel}</span>
+                          </div>
+                        </td>
+                        {!isAllStagesView && (
+                          <td>
+                            {isStage09Rec ? (
+                              <span className="badge bg-primary-subtle text-primary fw-bold font-mono px-2.5 py-1">
+                                Sr.No: {r.meter_serial_no || '-'}
                               </span>
-                            );
-                          };
-
-                          return (
-                            <>
-                              <td>{getFractionText(qrValCnt, totalCards, 'Not Validated')}</td>
-                              <td>{getFractionText(printedCnt, totalCards, 'Pending')}</td>
-                            </>
-                          );
-                        })() : (
-                          <>
-                            <td>
-                              <div className="d-inline-flex align-items-center gap-1.5 fw-semibold text-dark">
-                                <i className={`ti ${isStage08Rec ? 'ti-tag' : isStage09Rec ? 'ti-printer' : 'ti-cpu'} text-primary fs-6`}></i>
-                                <span>{stageLabel}</span>
-                              </div>
-                            </td>
-                            {!isAllStagesView && (
-                              <td>
-                                {(isStage09Rec || isStage08Rec) ? (
-                                  <span className="badge bg-primary-subtle text-primary fw-bold font-mono px-2.5 py-1">
-                                    Sr.No: {r.meter_serial_no || '-'}
-                                  </span>
-                                ) : (
-                                  <span className="badge bg-primary-subtle text-primary fw-bold px-2.5 py-1.5">
-                                    <i className="ti ti-cpu me-1"></i>
-                                    {passedCnt} / {totalCnt} Channels Passed
-                                  </span>
-                                )}
-                              </td>
+                            ) : (
+                              <span className="badge bg-primary-subtle text-primary fw-bold px-2.5 py-1.5">
+                                <i className="ti ti-cpu me-1"></i>
+                                {passedCnt} / {totalCnt} Channels Passed
+                              </span>
                             )}
-                          </>
+                          </td>
                         )}
                         <td>
                           <div className="d-flex align-items-center gap-1.5">
@@ -748,8 +614,8 @@ export default function ProductionOverview() {
                           </div>
                         </td>
                         <td>
-                          <span className="text-success fw-bold d-inline-flex align-items-center gap-1">
-                            <i className="ti ti-circle-check"></i>
+                          <span className="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 fw-bold">
+                            <i className="ti ti-circle-check me-1"></i>
                             {r.status || 'PASS'}
                           </span>
                         </td>
@@ -871,7 +737,7 @@ export default function ProductionOverview() {
                       <div className="font-mono space-y-1" style={{ fontSize: '12px', lineHeight: '1.7' }}>
                         <div className="d-flex justify-content-between align-items-center">
                           <span className="text-muted">nic_uuid:</span>
-                          <span className={`fw-bold font-mono ${nicUuid && nicUuid !== '-' ? 'text-dark' : 'text-muted'}`}>{nicUuid}</span>
+                          <span className={`fw-bold font-mono ${nicUuid && nicUuid !== '-' ? 'text-primary' : 'text-muted'}`}>{nicUuid}</span>
                         </div>
                         <div className="d-flex justify-content-between align-items-center">
                           <span className="text-muted">imei:</span>
