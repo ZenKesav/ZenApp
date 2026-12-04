@@ -364,12 +364,14 @@ const Stage09Controller = {
 
   async startLaserSession(req, res, next) {
     try {
-      const { meter_serial_no, imei_no, nic_sr_no, port } = req.body || {};
+      const { meter_serial_no, imei_no, nic_sr_no, port, channels, stage_id } = req.body || {};
       const result = await Stage09Service.startLaserSession({
         meter_serial_no,
         imei_no,
         nic_sr_no,
-        port
+        port,
+        channels,
+        stage_id
       });
       return res.status(200).json(result);
     } catch (err) {

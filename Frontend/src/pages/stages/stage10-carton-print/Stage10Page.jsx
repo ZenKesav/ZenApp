@@ -409,12 +409,12 @@ export default function Stage10Page() {
                   <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
                   <span>
                     <strong className="me-1">Target:</strong>
-                    <span className="text-dark fw-bold">{activeWorkForm.target_quantity || 500}</span>
+                    <span className="text-dark fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.target_quantity || 500}</span>
                   </span>
                   <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
                   <span>
                     <strong className="me-1">Completed:</strong>
-                    <span className="text-success fw-bold">{completedCount}</span>
+                    <span className="text-success fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{completedCount}</span>
                   </span>
                 </div>
               )}

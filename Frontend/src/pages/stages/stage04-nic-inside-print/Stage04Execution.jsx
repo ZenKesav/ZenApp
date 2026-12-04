@@ -2257,44 +2257,47 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
 
   return (
     <>
-      {/* Work ID Switcher Ribbon & Port Connectivity Header Bar (Row: Col 6, Col 3, Col 3 - Exact Stage 9 Style) */}
-      <div className="card shadow-2xs border-0 mb-4 bg-white">
+      {/* Work ID Switcher Ribbon & Port Connectivity Header Bar */}
+      <div className="card shadow-2xs border-0 mb-3 bg-white">
         <div className="card-body py-2 px-3">
-          <div className="row align-items-center g-2.5">
-            {/* Col 6: Active Work ID Info */}
-            <div className="col-12 col-xxl-6">
+          <div className="d-flex flex-wrap flex-xl-nowrap align-items-center justify-content-between gap-2">
+            {/* Left: Active Work ID Info */}
+            <div style={{ minWidth: 0, flex: '1 1 auto' }}>
               {!activeWorkForm ? (
                 <div className="text-secondary small fst-italic d-flex align-items-center gap-1.5 py-1">
                   <i className="ti ti-id-badge text-warning fs-5"></i>
                   <span>No Work ID currently assigned to Stage #4. Assign a Work ID in Stage Management to start production.</span>
                 </div>
               ) : (
-                <div className="small font-mono text-secondary d-flex align-items-center justify-content-between gap-2 flex-wrap">
-                  <div className="d-flex align-items-center gap-2 flex-wrap">
-                    <span className="d-inline-flex align-items-center gap-1.5">
+                <div
+                  className="font-mono text-secondary d-flex align-items-center justify-content-between gap-2 flex-wrap"
+                  style={{ fontSize: '12px' }}
+                >
+                  <div className="d-flex align-items-center gap-1.5 flex-wrap flex-xxl-nowrap">
+                    <span className="d-inline-flex align-items-center gap-1 text-nowrap">
                       <i className="ti ti-id-badge text-danger fs-5"></i>
-                      <strong className="text-dark">ACTIVE WORK ID:</strong>{' '}
+                      <strong className="text-dark">ACTIVE WORK ID:</strong>
                       <span className="fw-bold text-dark">{activeWorkForm.form_id}</span>
                     </span>
                     <span className="text-muted">|</span>
-                    <span>
+                    <span className="text-nowrap">
                       <strong>Batch:</strong> <span className="text-dark fw-bold">{activeWorkForm.batch_no || '-'}</span>
                     </span>
                     {activeWorkForm.month_year && (
                       <>
                         <span className="text-muted">|</span>
-                        <span>
+                        <span className="text-nowrap">
                           <strong>Date:</strong> <span className="text-dark fw-bold">{activeWorkForm.month_year}</span>
                         </span>
                       </>
                     )}
                     <span className="text-muted">|</span>
-                    <span>
-                      <strong>Target:</strong> <span className="text-dark fw-bold">{activeWorkForm.target_quantity || 0}</span>
+                    <span className="text-nowrap">
+                      <strong>Target:</strong> <span className="text-dark fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.target_quantity || 0}</span>
                     </span>
                     <span className="text-muted">|</span>
-                    <span>
-                      <strong>Completed:</strong> <span className="text-success fw-bold">{activeWorkForm.completed_quantity || 0}</span>
+                    <span className="text-nowrap">
+                      <strong>Completed:</strong> <span className="text-success fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.completed_quantity || 0}</span>
                     </span>
                   </div>
 
@@ -2303,7 +2306,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                       <span className="text-muted small fw-semibold text-nowrap">Switch:</span>
                       <select
                         className="form-select form-select-sm font-mono fw-semibold py-0.5"
-                        style={{ minWidth: '130px', fontSize: '11.5px' }}
+                        style={{ minWidth: '120px', fontSize: '11.5px' }}
                         value={activeWorkForm.id || activeWorkForm.form_id}
                         onChange={(e) => {
                           const sel = operatorWorkForms.find(f => String(f.id) === e.target.value || f.form_id === e.target.value);
@@ -2322,16 +2325,17 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
               )}
             </div>
 
-            {/* Col 3: NIC Receive Port Card */}
-            <div className="col-12 col-md-6 col-xxl-3">
+            {/* Right: NIC Receive Port & Laser Port Cards */}
+            <div className="d-flex flex-wrap flex-sm-nowrap align-items-center gap-2 flex-shrink-0">
+              {/* NIC Receive Port Card */}
               <div
-                className="p-2 px-2.5 rounded-3 bg-white shadow-2xs border border-light-subtle d-flex align-items-center justify-content-between"
-                style={{ gap: '8px', minWidth: 0 }}
+                className="p-1.5 px-2 rounded-3 bg-white shadow-2xs d-flex align-items-center justify-content-between flex-shrink-0"
+                style={{ gap: '8px' }}
               >
-                <div className="d-flex align-items-center overflow-hidden" style={{ gap: '10px', minWidth: 0, flex: '1 1 auto' }}>
+                <div className="d-flex align-items-center" style={{ gap: '8px' }}>
                   <div
                     className="rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 bg-light text-secondary border border-secondary-subtle"
-                    style={{ width: '38px', height: '38px' }}
+                    style={{ width: '34px', height: '34px' }}
                   >
                     <i
                       className={`ti ${isConnectingPort
@@ -2339,14 +2343,14 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                         : usbConnected
                           ? 'ti-plug-connected text-success'
                           : 'ti-usb'
-                        } fs-4`}
+                        } fs-5`}
                     ></i>
                   </div>
-                  <div className="d-flex flex-column justify-content-center overflow-hidden" style={{ gap: '2px', minWidth: 0, flex: '1 1 auto' }}>
-                    <div className="fw-semibold text-dark text-truncate" style={{ fontSize: '13px', lineHeight: 1.2 }} title="NIC Receive Port">
+                  <div className="d-flex flex-column justify-content-center" style={{ gap: '1px' }}>
+                    <div className="fw-semibold text-dark text-nowrap" style={{ fontSize: '12.5px', lineHeight: 1.2 }}>
                       NIC Receive Port
                     </div>
-                    <div className="d-flex align-items-center small overflow-hidden" style={{ gap: '5px', fontSize: '11px', minWidth: 0 }}>
+                    <div className="d-flex align-items-center small text-nowrap" style={{ gap: '5px', fontSize: '11px' }}>
                       <span
                         className={`rounded-circle d-inline-block flex-shrink-0 ${usbConnected
                           ? 'bg-success'
@@ -2357,13 +2361,12 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                         style={{ width: '6px', height: '6px' }}
                       ></span>
                       <span
-                        className={`fw-medium text-truncate ${usbConnected
+                        className={`fw-medium ${usbConnected
                           ? 'text-success'
                           : isConnectingPort
                             ? 'text-warning-emphasis'
                             : 'text-muted'
                           }`}
-                        style={{ minWidth: 0 }}
                         title={
                           usbConnected
                             ? (usbDeviceName || selectedPort || 'Connected')
@@ -2384,27 +2387,25 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
 
                 <button
                   type="button"
-                  className="btn btn-sm btn-outline-secondary px-2.5 py-1 fw-semibold shadow-xs d-inline-flex align-items-center text-nowrap flex-shrink-0"
-                  style={{ height: '32px', fontSize: '12px', gap: '5px' }}
+                  className="btn btn-sm btn-outline-secondary px-2 py-1 fw-semibold shadow-xs d-inline-flex align-items-center text-nowrap flex-shrink-0"
+                  style={{ height: '30px', fontSize: '11.5px', gap: '4px' }}
                   onClick={() => setShowReceiveSettings(true)}
                   title="Configure NIC Receive Port COM Settings"
                 >
-                  <i className="ti ti-settings" style={{ fontSize: '13px' }}></i>
+                  <i className="ti ti-settings" style={{ fontSize: '12px' }}></i>
                   <span>Settings</span>
                 </button>
               </div>
-            </div>
 
-            {/* Col 3: Laser Port Card */}
-            <div className="col-12 col-md-6 col-xxl-3">
+              {/* Laser Port Card */}
               <div
-                className="p-2 px-2.5 rounded-3 bg-white shadow-2xs border border-light-subtle d-flex align-items-center justify-content-between"
-                style={{ gap: '8px', minWidth: 0 }}
+                className="p-1.5 px-2 rounded-3 bg-white shadow-2xs d-flex align-items-center justify-content-between flex-shrink-0"
+                style={{ gap: '8px' }}
               >
-                <div className="d-flex align-items-center overflow-hidden" style={{ gap: '10px', minWidth: 0, flex: '1 1 auto' }}>
+                <div className="d-flex align-items-center" style={{ gap: '8px' }}>
                   <div
                     className="rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 bg-light text-secondary border border-secondary-subtle"
-                    style={{ width: '38px', height: '38px' }}
+                    style={{ width: '34px', height: '34px' }}
                   >
                     <i
                       className={`ti ${isConnectingLaserPort
@@ -2412,14 +2413,14 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                         : laserConnected
                           ? 'ti-printer text-success'
                           : 'ti-printer-off'
-                        } fs-4`}
+                        } fs-5`}
                     ></i>
                   </div>
-                  <div className="d-flex flex-column justify-content-center overflow-hidden" style={{ gap: '2px', minWidth: 0, flex: '1 1 auto' }}>
-                    <div className="fw-semibold text-dark text-truncate" style={{ fontSize: '13px', lineHeight: 1.2 }} title="Laser Port">
+                  <div className="d-flex flex-column justify-content-center" style={{ gap: '1px' }}>
+                    <div className="fw-semibold text-dark text-nowrap" style={{ fontSize: '12.5px', lineHeight: 1.2 }}>
                       Laser Port
                     </div>
-                    <div className="d-flex align-items-center small overflow-hidden" style={{ gap: '5px', fontSize: '11px', minWidth: 0 }}>
+                    <div className="d-flex align-items-center small text-nowrap" style={{ gap: '5px', fontSize: '11px' }}>
                       <span
                         className={`rounded-circle d-inline-block flex-shrink-0 ${laserConnected
                           ? 'bg-success'
@@ -2430,13 +2431,12 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                         style={{ width: '6px', height: '6px' }}
                       ></span>
                       <span
-                        className={`fw-medium text-truncate ${laserConnected
+                        className={`fw-medium ${laserConnected
                           ? 'text-success'
                           : isConnectingLaserPort
                             ? 'text-warning-emphasis'
                             : 'text-muted'
                           }`}
-                        style={{ minWidth: 0 }}
                         title={
                           laserConnected
                             ? (laserDeviceName || selectedLaserPort || 'Connected')
@@ -2457,12 +2457,12 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
 
                 <button
                   type="button"
-                  className="btn btn-sm btn-outline-secondary px-2.5 py-1 fw-semibold shadow-xs d-inline-flex align-items-center text-nowrap flex-shrink-0"
-                  style={{ height: '32px', fontSize: '12px', gap: '5px' }}
+                  className="btn btn-sm btn-outline-secondary px-2 py-1 fw-semibold shadow-xs d-inline-flex align-items-center text-nowrap flex-shrink-0"
+                  style={{ height: '30px', fontSize: '11.5px', gap: '4px' }}
                   onClick={() => setShowLaserSettings(true)}
                   title="Configure Laser Port COM Settings"
                 >
-                  <i className="ti ti-settings" style={{ fontSize: '13px' }}></i>
+                  <i className="ti ti-settings" style={{ fontSize: '12px' }}></i>
                   <span>Settings</span>
                 </button>
               </div>

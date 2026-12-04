@@ -3468,11 +3468,11 @@ export default function MeterBodyPrintConsole({
                     <>
                       <span className="text-muted">|</span>
                       <span>
-                        <strong>Target:</strong> <span className="text-dark fw-bold">{targetQuantity}</span>
+                        <strong>Target:</strong> <span className="text-dark fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{targetQuantity}</span>
                       </span>
                       <span className="text-muted">|</span>
                       <span>
-                        <strong>Completed:</strong> <span className="text-success fw-bold">{displayedCompletedCount}</span>
+                        <strong>Completed:</strong> <span className="text-success fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{displayedCompletedCount}</span>
                       </span>
                     </>
                   )}

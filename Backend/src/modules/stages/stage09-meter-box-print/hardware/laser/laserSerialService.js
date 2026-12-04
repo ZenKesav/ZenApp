@@ -74,7 +74,7 @@ class LaserSerialService {
       this.ownerIp = null;
 
       try {
-        const { broadcast } = require('../../../../core/services/socket.service');
+        const { broadcast } = require('../../../../../core/services/socket.service');
         if (broadcast) {
           broadcast('laser.port.disconnected', {
             port: prevPort,
@@ -362,7 +362,6 @@ class LaserSerialService {
     }
 
     this.rxBuffer = '';
-    this.isLaserActive = true;
 
     const logs = [];
     const addLog = (msg, status = 'INFO') => {
@@ -375,7 +374,7 @@ class LaserSerialService {
       logs.push(entry);
       logger.info(`[LaserSerialService] ${msg}`);
       try {
-        const { broadcast } = require('../../../../core/services/socket.service');
+        const { broadcast } = require('../../../../../core/services/socket.service');
         if (broadcast) {
           broadcast('laser.log', { log: msg, status, entry, stage_id });
         }
@@ -383,6 +382,7 @@ class LaserSerialService {
     };
 
     if (channels && Array.isArray(channels)) {
+      this.isLaserActive = true;
       addLog(`[LASER ARMED] Laser Port (${this.activePortPath}) receiving mode ON for Stage 4 (8 Channels). Waiting for queries (ch1_imei, ch1_nic_sr_no, etc.)...`, 'SUCCESS');
       this.activePrintSession = {
         mode: 'multi_channel',
@@ -393,6 +393,9 @@ class LaserSerialService {
         addLog,
         startTime: Date.now()
       };
+      if (this.rxBuffer.length > 0) {
+        this.evaluateBufferAndRespond();
+      }
       return {
         success: true,
         isLaserActive: true,
@@ -408,6 +411,8 @@ class LaserSerialService {
     if (!cleanSerial || !cleanImei || !cleanNic) {
       throw new Error(`Cannot start Laser Print: Missing required parameters (Serial: '${cleanSerial}', IMEI: '${cleanImei}', NIC: '${cleanNic}').`);
     }
+
+    this.isLaserActive = true;
 
     addLog(`Laser Print session armed on ${this.activePortPath} @ 9600 8N1. Waiting for Laser Machine requests (F1/F2/F3)...`, 'INFO');
 
@@ -650,7 +655,7 @@ class LaserSerialService {
         session.sent[fullMatch.toLowerCase()] = true;
 
         try {
-          const { broadcast } = require('../../../../core/services/socket.service');
+          const { broadcast } = require('../../../../../core/services/socket.service');
           if (broadcast) {
             broadcast('laser.channel.sent', { ch: chNum, type: isImei ? 'imei' : 'nic', value: valueToSend });
           }
