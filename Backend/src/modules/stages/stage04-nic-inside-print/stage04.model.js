@@ -47,18 +47,18 @@ const Stage04Model = {
         const seenBatchImeis = new Set();
         const seenBatchNics = new Set();
 
-        // Step 2: Fetch maximum numeric suffix for AII UUID sequence
-        let maxAiiNum = 123434;
-        const maxAiiRes = await client.query(
-          `SELECT nic_serial_no FROM stage04_nic_print_records WHERE nic_serial_no ~* '^AII[0-9]+$' ORDER BY record_id DESC LIMIT 500`
+        // Step 2: Fetch maximum numeric suffix for ABII UUID sequence (13 chars: ABII + 9 digits)
+        let maxAbiiNum = 60000000;
+        const maxAbiiRes = await client.query(
+          `SELECT nic_serial_no FROM stage04_nic_print_records WHERE nic_serial_no ~* '^ABII[0-9]+$' ORDER BY record_id DESC LIMIT 500`
         );
-        if (maxAiiRes.rows && maxAiiRes.rows.length > 0) {
-          for (const row of maxAiiRes.rows) {
+        if (maxAbiiRes.rows && maxAbiiRes.rows.length > 0) {
+          for (const row of maxAbiiRes.rows) {
             if (row.nic_serial_no) {
-              const match = row.nic_serial_no.match(/AII(\d+)/i);
+              const match = row.nic_serial_no.match(/^ABII(\d+)/i);
               if (match) {
                 const val = parseInt(match[1], 10);
-                if (val > maxAiiNum) maxAiiNum = val;
+                if (val > maxAbiiNum) maxAbiiNum = val;
               }
             }
           }
@@ -82,8 +82,8 @@ const Stage04Model = {
             : (c.nic_uuid ? String(c.nic_uuid).replace(/^NIC-ZM-/i, '').trim() : null);
 
           if (!candidateNic && imeiVal) {
-            maxAiiNum++;
-            candidateNic = `AII${String(maxAiiNum).padStart(9, '0')}`;
+            maxAbiiNum++;
+            candidateNic = `ABII${String(maxAbiiNum).padStart(9, '0')}`;
           }
 
           if (isPassOrCon) {
@@ -118,8 +118,8 @@ const Stage04Model = {
             if (candidateNic) seenBatchNics.add(candidateNic);
 
             if (!candidateNic) {
-              maxAiiNum++;
-              candidateNic = `AII${String(maxAiiNum).padStart(9, '0')}`;
+              maxAbiiNum++;
+              candidateNic = `ABII${String(maxAbiiNum).padStart(9, '0')}`;
             }
             const nicSrNo = candidateNic;
             savedNicCards.push({ channel: c.ch, nic_sr_no: nicSrNo, nic_uuid: nicSrNo, imei: imeiVal });
@@ -627,7 +627,7 @@ const Stage04Model = {
   },
 
   /**
-   * Fetch current maximum numeric IMEI and AII NIC number in stage04_nic_print_records
+   * Fetch current maximum numeric IMEI and ABII NIC number in stage04_nic_print_records
    * to automatically generate fresh unique numbers for demo tests without duplicates.
    */
   async getNextDemoSequence() {
@@ -636,7 +636,7 @@ const Stage04Model = {
       try { client = await db.pool.connect(); } catch (e) { client = null; }
     }
     const DEFAULT_BASE_IMEI = '863906069415309';
-    const DEFAULT_BASE_NIC_NUM = 123434;
+    const DEFAULT_BASE_NIC_NUM = 60000000;
     try {
       let maxImei = BigInt(DEFAULT_BASE_IMEI);
       let maxNicNum = DEFAULT_BASE_NIC_NUM;
@@ -651,11 +651,11 @@ const Stage04Model = {
         }
 
         const nicRes = await client.query(
-          `SELECT nic_serial_no FROM stage04_nic_print_records WHERE nic_serial_no ~* '^AII[0-9]+$' ORDER BY record_id DESC LIMIT 200`
+          `SELECT nic_serial_no FROM stage04_nic_print_records WHERE nic_serial_no ~* '^ABII[0-9]+$' ORDER BY record_id DESC LIMIT 200`
         );
         if (nicRes.rows && nicRes.rows.length > 0) {
           for (const r of nicRes.rows) {
-            const m = r.nic_serial_no ? r.nic_serial_no.match(/AII(\d+)/i) : null;
+            const m = r.nic_serial_no ? r.nic_serial_no.match(/^ABII(\d+)/i) : null;
             if (m) {
               const num = parseInt(m[1], 10);
               if (num > maxNicNum) maxNicNum = num;
@@ -668,7 +668,7 @@ const Stage04Model = {
         baseImei: maxImei.toString(),
         nextStartImei: (maxImei + 1n).toString(),
         baseNicNum: maxNicNum,
-        nextStartNic: `AII${String(maxNicNum + 1).padStart(9, '0')}`
+        nextStartNic: `ABII${String(maxNicNum + 1).padStart(9, '0')}`
       };
     } catch (err) {
       console.warn('[Stage04Model] getNextDemoSequence notice:', err.message);
@@ -676,7 +676,7 @@ const Stage04Model = {
         baseImei: DEFAULT_BASE_IMEI,
         nextStartImei: (BigInt(DEFAULT_BASE_IMEI) + 1n).toString(),
         baseNicNum: DEFAULT_BASE_NIC_NUM,
-        nextStartNic: 'AII000123435'
+        nextStartNic: 'ABII060000001'
       };
     } finally {
       if (client) {

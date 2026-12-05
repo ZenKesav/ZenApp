@@ -804,22 +804,24 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
 
     let baseNic;
     if (dynamicBaseNic !== null && dynamicBaseNic !== undefined) {
-      baseNic = parseInt(dynamicBaseNic, 10);
+      const parsedDynamicNic = parseInt(dynamicBaseNic, 10);
+      baseNic = Number.isFinite(parsedDynamicNic) && parsedDynamicNic >= 60000000 ? parsedDynamicNic : 60000000;
     } else {
       const storedNic = localStorage.getItem('zenmeter_stage04_demo_base_nic');
-      baseNic = storedNic ? parseInt(storedNic, 10) : 123434;
+      const parsedStoredNic = storedNic ? parseInt(storedNic, 10) : NaN;
+      baseNic = Number.isFinite(parsedStoredNic) && parsedStoredNic >= 60000000 ? parsedStoredNic : 60000000;
     }
 
     // Auto-advance local fallback counters by 8 for next demo runs
     localStorage.setItem('zenmeter_stage04_demo_base_imei', (baseNum + 8n).toString());
     localStorage.setItem('zenmeter_stage04_demo_base_nic', (baseNic + 8).toString());
 
-    // Generate 8 realistic channels with sequential unique numeric IMEI & AII-formatted NIC SR numbers
+    // Generate 8 realistic channels with sequential unique numeric IMEI & ABII-formatted (13-char) NIC SR numbers
     const sigLevels = ['-65dBm', '-62dBm', '-68dBm', '-63dBm', '-60dBm', '-66dBm', '-64dBm', '-67dBm'];
     const channels = Array.from({ length: 8 }, (_, idx) => {
       const chNo = idx + 1;
       const imei = (baseNum + BigInt(chNo)).toString();
-      const nicSrNo = `AII${String(baseNic + chNo).padStart(9, '0')}`;
+      const nicSrNo = `ABII${String(baseNic + chNo).padStart(9, '0')}`;
       return {
         ch: chNo,
         st: 'PASS',
@@ -1190,6 +1192,21 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     }
   };
 
+  const handleResetJigPorts = async () => {
+    const prevPort = selectedPort;
+    if (usbConnected) {
+      await handleDisconnectJigPort();
+    }
+    await unifiedHardwarePortManager.resetAllPorts({
+      role: 'jig',
+      portName: prevPort,
+      stageId: 4
+    });
+    setSelectedPort('');
+    setJigPortOptions([]);
+    await refreshHardwarePortOptions();
+  };
+
   // Pair from Windows Device Manager via browser Web Serial API dialog
   const handlePairDeviceManagerPort = async () => {
     try {
@@ -1290,6 +1307,21 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
     } finally {
       setIsConnectingLaserPort(false);
     }
+  };
+
+  const handleResetLaserPorts = async () => {
+    const prevPort = selectedLaserPort;
+    if (laserConnected) {
+      await handleDisconnectLaserPort();
+    }
+    await unifiedHardwarePortManager.resetAllPorts({
+      role: 'laser',
+      portName: prevPort,
+      stageId: 4
+    });
+    setSelectedLaserPort('');
+    setLaserPortOptions([]);
+    await refreshHardwarePortOptions();
   };
 
   // Pair Laser Port from Windows Device Manager
@@ -2484,6 +2516,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
         onPairNewPort={handlePairDeviceManagerPort}
         onConnect={() => handleConnectJigPort(selectedPort)}
         onDisconnect={handleDisconnectJigPort}
+        onResetPorts={handleResetJigPorts}
         config={jigSerialConfig}
         onChangeConfig={(newCfg) => setJigSerialConfig(newCfg)}
       />
@@ -2501,6 +2534,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
         onPairNewPort={handlePairLaserDeviceManagerPort}
         onConnect={() => handleConnectLaserPort(selectedLaserPort)}
         onDisconnect={handleDisconnectLaserPort}
+        onResetPorts={handleResetLaserPorts}
         config={laserSerialConfig}
         onChangeConfig={(newCfg) => setLaserSerialConfig(newCfg)}
       />

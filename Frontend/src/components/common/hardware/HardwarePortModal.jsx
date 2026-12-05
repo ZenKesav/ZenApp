@@ -95,7 +95,7 @@ export default function HardwarePortModal({
                 title="Disconnect, clear cached ports, and choose a new COM port"
               >
                 <i className="ti ti-refresh" style={{ fontSize: '12px' }}></i>
-                <span>Change / Clear Ports</span>
+                <span>Clear Port</span>
               </button>
             )}
           </div>

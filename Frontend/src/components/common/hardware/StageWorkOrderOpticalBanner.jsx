@@ -352,6 +352,21 @@ export default function StageWorkOrderOpticalBanner({ stageNumber, getRecords })
     } catch (_) { }
   };
 
+  const handleResetOpticalPorts = async () => {
+    const prevPort = opticalPortStatus.port || selectedOpticalPort;
+    if (opticalPortStatus.connected) {
+      await handleDisconnectOpticalPort();
+    }
+    await unifiedHardwarePortManager.resetAllPorts({
+      role: 'optical',
+      portName: prevPort,
+      stageId: stageNumber
+    });
+    setSelectedOpticalPort('');
+    setOpticalPortOptions([]);
+    await refreshHardwarePortOptions();
+  };
+
   const handlePairNewPort = async () => {
     try {
       const paired = await unifiedHardwarePortManager.pairNewPort('optical');
@@ -437,6 +452,7 @@ export default function StageWorkOrderOpticalBanner({ stageNumber, getRecords })
         onPairNewPort={handlePairNewPort}
         onConnect={handleConnectOpticalPort}
         onDisconnect={handleDisconnectOpticalPort}
+        onResetPorts={handleResetOpticalPorts}
         config={opticalSerialConfig}
         onChangeConfig={(newCfg) => setOpticalSerialConfig(newCfg)}
       />

@@ -764,6 +764,22 @@ export default function Stage08Page() {
     }
   };
 
+  const handleResetOpticalPorts = async () => {
+    const prevPort = opticalStatus.port || selectedOpticalPort;
+    if (opticalStatus.connected) {
+      await handleHardwareDisconnection('Cleared & resetting Optical Port.', true);
+    }
+    await unifiedHardwarePortManager.resetAllPorts({
+      role: 'optical',
+      portName: prevPort,
+      stageId: 8
+    });
+    setSelectedOpticalPort('');
+    setSelectedPortId('');
+    setOpticalPortOptions([]);
+    await refreshHardwarePortOptions();
+  };
+
   // Read Meter via Optical Probe
   const handleReadMeterOptical = async () => {
     if (!isAllScanned) {
@@ -1877,6 +1893,7 @@ export default function Stage08Page() {
         }}
         onConnect={handleDirectConnectOptical}
         onDisconnect={handleToggleOpticalConnection}
+        onResetPorts={handleResetOpticalPorts}
         config={usbSerialConfig}
         onChangeConfig={(newCfg) => setUsbSerialConfig(newCfg)}
       />

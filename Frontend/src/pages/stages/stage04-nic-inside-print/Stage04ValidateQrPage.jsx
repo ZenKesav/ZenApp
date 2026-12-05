@@ -14,16 +14,18 @@ const generateValidateDemoChannels = (baseImei = null, baseNic = null) => {
 
   let nicBase;
   if (baseNic !== null && baseNic !== undefined) {
-    nicBase = parseInt(baseNic, 10);
+    const parsedDynamicNic = parseInt(baseNic, 10);
+    nicBase = Number.isFinite(parsedDynamicNic) && parsedDynamicNic >= 60000000 ? parsedDynamicNic : 60000000;
   } else {
     const storedNic = localStorage.getItem('zenmeter_stage04_demo_base_nic');
-    nicBase = storedNic ? parseInt(storedNic, 10) : 123434;
+    const parsedStoredNic = storedNic ? parseInt(storedNic, 10) : NaN;
+    nicBase = Number.isFinite(parsedStoredNic) && parsedStoredNic >= 60000000 ? parsedStoredNic : 60000000;
   }
 
   return Array.from({ length: 8 }, (_, idx) => {
     const chNo = idx + 1;
     const imei = (base + BigInt(chNo)).toString();
-    const nic_sr_no = `AII${String(nicBase + chNo).padStart(9, '0')}`;
+    const nic_sr_no = `ABII${String(nicBase + chNo).padStart(9, '0')}`;
     return { ch: chNo, imei, nic_sr_no, st: 'PASS' };
   });
 };

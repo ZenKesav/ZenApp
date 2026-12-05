@@ -353,6 +353,21 @@ export default function Stage10Page() {
     } catch (_) { }
   };
 
+  const handleResetPrintPorts = async () => {
+    const prevPort = printPortStatus.port || selectedPrintPort;
+    if (printPortStatus.connected) {
+      await handleDisconnectPrintPort();
+    }
+    await unifiedHardwarePortManager.resetAllPorts({
+      role: 'print',
+      portName: prevPort,
+      stageId: 10
+    });
+    setSelectedPrintPort('');
+    setPrintPortOptions([]);
+    await refreshHardwarePortOptions();
+  };
+
   // Chrome Web Serial Device Picker
   const handlePairNewPort = async () => {
     try {
@@ -459,6 +474,7 @@ export default function Stage10Page() {
         onPairNewPort={handlePairNewPort}
         onConnect={handleConnectPrintPort}
         onDisconnect={handleDisconnectPrintPort}
+        onResetPorts={handleResetPrintPorts}
         config={printSerialConfig}
         onChangeConfig={(newCfg) => setPrintSerialConfig(newCfg)}
       />
