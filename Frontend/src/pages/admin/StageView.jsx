@@ -8,6 +8,14 @@ import { showSuccessAlert, showErrorAlert, showConfirmAlert } from '../../utils/
 import { getUserAssignedStages } from '../../utils/stageUtils';
 import MeterBodyPrintConsole from '../stages/stage09-meter-box-print/MeterBodyPrintConsole';
 import MeterInteractiveTextEditor from '../../components/stages/stage09-meter-box-print/MeterBodyPrint/MeterInteractiveTextEditor';
+import DlmsCredentialsSection from '../../components/admin/DlmsCredentialsSection';
+
+const createEmptyDlmsConfig = () => ({
+  dlms_password: '',
+  dlms_system_title: '',
+  dlms_block_cipher_key: '',
+  dlms_auth_key: ''
+});
 
 const STAGE_08_FIELDS = [
   { key: 'hologramSeal1', label: 'Hologram Seal 1' },
@@ -98,8 +106,10 @@ export default function StageView() {
   const [newFormTitle, setNewFormTitle] = useState('');
   const [newBatchNo, setNewBatchNo] = useState('');
   const [newMonthYear, setNewMonthYear] = useState('');
-  const [newTargetQty, setNewTargetQty] = useState(500);
+  const [newTargetQty, setNewTargetQty] = useState('');
   const [newDescription, setNewDescription] = useState('');
+  const [suggestedFormId, setSuggestedFormId] = useState('');
+  const [suggestedBatchNo, setSuggestedBatchNo] = useState('');
   const [newStage08FieldStatuses, setNewStage08FieldStatuses] = useState(createDefaultStage08FieldStatuses);
   const [formSubmitting, setFormSubmitting] = useState(false);
 
@@ -109,6 +119,7 @@ export default function StageView() {
   const [newQrCodes, setNewQrCodes] = useState([]);
   const [newActualPrintImage, setNewActualPrintImage] = useState(null);
   const [newActualPrintImageName, setNewActualPrintImageName] = useState('');
+  const [newDlmsConfig, setNewDlmsConfig] = useState(createEmptyDlmsConfig);
 
   // Edit Work Form state
   const [editingForm, setEditingForm] = useState(null);
@@ -124,6 +135,8 @@ export default function StageView() {
   const [editQrCodes, setEditQrCodes] = useState([]);
   const [editActualPrintImage, setEditActualPrintImage] = useState(null);
   const [editActualPrintImageName, setEditActualPrintImageName] = useState('');
+  const [editDlmsConfig, setEditDlmsConfig] = useState(createEmptyDlmsConfig);
+  const [editDlmsDirty, setEditDlmsDirty] = useState({});
   const [editFormSubmitting, setEditFormSubmitting] = useState(false);
   const [togglingStatusId, setTogglingStatusId] = useState(null);
 
@@ -255,7 +268,7 @@ export default function StageView() {
   const isActualPrintSplitStage = Boolean(isStage1 || isStage2 || isStage6 || isStage7 || isStage10 || isStage11);
   const hideMonthYear = Boolean(isStage1 || isStage2 || isStage4 || isStage6 || isStage7 || isStage8 || isStage10 || isStage11);
   const hasPrintLayoutEditor = Boolean(isBodyPrintStage || isActualPrintSplitStage);
-  const isActualPrintOnlyStage = Boolean(isStage4 || isActualPrintSplitStage);
+  const isActualPrintOnlyStage = Boolean(isStage4 || isStage9 || isActualPrintSplitStage);
 
   // Open Create Work Order Modal
   const handleOpenCreateForm = () => {
@@ -280,13 +293,16 @@ export default function StageView() {
     }
 
     const batchSeq = String(nextSeq).padStart(2, '0');
-    setNewFormId(candidateId);
-    setNewFormTitle(`${stage.stage_name} Work Order`);
-    setNewBatchNo(`BATCH-2026-${batchSeq}`);
+    setSuggestedFormId(candidateId);
+    setSuggestedBatchNo(`BATCH-2026-${batchSeq}`);
+    setNewFormId('');
+    setNewFormTitle('');
+    setNewBatchNo('');
     setNewMonthYear('');
-    setNewTargetQty(500);
-    setNewDescription(stage.description || 'Front full print');
+    setNewTargetQty('');
+    setNewDescription('');
     setNewStage08FieldStatuses(createDefaultStage08FieldStatuses());
+    setNewDlmsConfig(createEmptyDlmsConfig());
     setNewVariableTexts([
       {
         id: 'vt-1',
@@ -420,6 +436,7 @@ export default function StageView() {
         target_quantity: Number(newTargetQty) || 100,
         description: newDescription.trim(),
         print_config: finalPrintConfigPayload,
+        ...(isAdmin && isStage9 ? { dlms_config: newDlmsConfig } : {}),
         assigned_operator_id: null,
         assigned_operator_name: null,
         status: 'ACTIVE',
@@ -453,6 +470,8 @@ export default function StageView() {
       ...createDefaultStage08FieldStatuses(),
       ...(form.print_config?.stage08FieldStatuses || {})
     });
+    setEditDlmsConfig(createEmptyDlmsConfig());
+    setEditDlmsDirty({});
 
     const existingVTs = form.print_config?.variableTexts;
     if (Array.isArray(existingVTs) && existingVTs.length > 0) {
@@ -575,6 +594,15 @@ export default function StageView() {
         : updatedPrintConfig;
 
       const targetId = editingForm.id || editingForm.form_id;
+      const dlmsUpdatePayload = {};
+      if (isAdmin && isStage9) {
+        Object.keys(editDlmsDirty).forEach((k) => {
+          if (editDlmsDirty[k]) {
+            dlmsUpdatePayload[k] = editDlmsConfig[k] ?? '';
+          }
+        });
+      }
+
       const res = await stageManagementService.updateForm(targetId, {
         form_title: editFormTitle.trim(),
         batch_no: editBatchNo.trim(),
@@ -582,6 +610,7 @@ export default function StageView() {
         target_quantity: Number(editTargetQty) || 100,
         description: editFormDescription.trim(),
         print_config: finalPrintConfig,
+        ...(isAdmin && isStage9 && Object.keys(dlmsUpdatePayload).length > 0 ? { dlms_config: dlmsUpdatePayload } : {}),
         updated_by: currentUserName
       });
 
@@ -863,7 +892,7 @@ export default function StageView() {
                     <th style={{ width: '50px' }} className="text-center">S.No</th>
                     <th style={{ minWidth: '160px' }}>Work ID / Form ID</th>
                     <th style={{ minWidth: '160px' }}>Batch & Target</th>
-                    <th style={{ minWidth: '180px' }}>Assign Status</th>
+                    <th style={{ minWidth: '180px' }}>{isStage9 ? 'DLMS Status' : 'Assign Status'}</th>
                     <th>Status</th>
                     <th className="text-end pe-3" style={{ minWidth: '180px' }}>Actions</th>
                   </tr>
@@ -894,7 +923,28 @@ export default function StageView() {
                             </div>
                           </td>
                           <td>
-                            {form.assigned_operator_id ? (
+                            {isStage9 ? (
+                              (() => {
+                                const meta = form.dlms_config_meta || {};
+                                const isDlmsSet = Boolean(
+                                  meta.has_password &&
+                                  meta.has_system_title &&
+                                  meta.has_block_cipher_key &&
+                                  meta.has_auth_key
+                                );
+                                return isDlmsSet ? (
+                                  <span className="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 font-sans d-inline-flex align-items-center gap-1">
+                                    <i className="ti ti-lock-check"></i>
+                                    <span className="fw-semibold">Set</span>
+                                  </span>
+                                ) : (
+                                  <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2.5 py-1 font-sans d-inline-flex align-items-center gap-1">
+                                    <i className="ti ti-lock-off"></i>
+                                    <span className="fw-semibold">Not Set</span>
+                                  </span>
+                                );
+                              })()
+                            ) : form.assigned_operator_id ? (
                               <div>
                                 <span className="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 font-sans d-inline-flex align-items-center gap-1">
                                   <i className="ti ti-check"></i>
@@ -1092,7 +1142,7 @@ export default function StageView() {
                                 className="form-control form-control-sm font-mono fw-bold text-primary"
                                 value={newFormId}
                                 onChange={(e) => setNewFormId(e.target.value)}
-                                placeholder={`e.g. WORK-STG${stage?.stage_number || 1}-001`}
+                                placeholder={`e.g. ${suggestedFormId || `WORK-STG${stage?.stage_number || 1}-001`}`}
                                 required
                               />
                             </div>
@@ -1103,7 +1153,7 @@ export default function StageView() {
                                 className="form-control form-control-sm font-mono"
                                 value={newBatchNo}
                                 onChange={(e) => setNewBatchNo(e.target.value)}
-                                placeholder="e.g. BATCH-2026-01"
+                                placeholder={`e.g. ${suggestedBatchNo || 'BATCH-2026-01'}`}
                                 required
                               />
                             </div>
@@ -1129,6 +1179,7 @@ export default function StageView() {
                                 className="form-control form-control-sm"
                                 value={newTargetQty}
                                 onChange={(e) => setNewTargetQty(e.target.value)}
+                                placeholder="e.g. 500"
                                 required
                               />
                             </div>
@@ -1157,7 +1208,7 @@ export default function StageView() {
                                 className="form-control form-control-sm font-mono fw-bold text-primary"
                                 value={newFormId}
                                 onChange={(e) => setNewFormId(e.target.value)}
-                                placeholder="e.g. WORK-STG9-001"
+                                placeholder={`e.g. ${suggestedFormId || `WORK-STG${stage?.stage_number || 1}-001`}`}
                                 required
                               />
                               <small className="text-muted text-xs">Stage-wise unique Work ID</small>
@@ -1169,7 +1220,7 @@ export default function StageView() {
                                 className="form-control form-control-sm"
                                 value={newFormTitle}
                                 onChange={(e) => setNewFormTitle(e.target.value)}
-                                placeholder="e.g. Meter Box Body Print Work Order"
+                                placeholder={`e.g. ${stage?.stage_name || 'Stage'} Work Order`}
                                 required
                               />
                             </div>
@@ -1183,7 +1234,7 @@ export default function StageView() {
                                 className="form-control form-control-sm font-mono"
                                 value={newBatchNo}
                                 onChange={(e) => setNewBatchNo(e.target.value)}
-                                placeholder="e.g. BATCH-2026-01"
+                                placeholder={`e.g. ${suggestedBatchNo || 'BATCH-2026-01'}`}
                                 required
                               />
                             </div>
@@ -1195,6 +1246,7 @@ export default function StageView() {
                                 className="form-control form-control-sm"
                                 value={newTargetQty}
                                 onChange={(e) => setNewTargetQty(e.target.value)}
+                                placeholder="e.g. 500"
                                 required
                               />
                             </div>
@@ -1213,6 +1265,14 @@ export default function StageView() {
                                 />
                               </div>
                             </div>
+                          )}
+
+                          {isAdmin && isStage9 && (
+                            <DlmsCredentialsSection
+                              mode="create"
+                              values={newDlmsConfig}
+                              onChange={(field, val) => setNewDlmsConfig((prev) => ({ ...prev, [field]: val }))}
+                            />
                           )}
                         </div>
                       )
@@ -1253,7 +1313,7 @@ export default function StageView() {
                           className="form-control form-control-sm font-mono fw-bold text-primary"
                           value={newFormId}
                           onChange={(e) => setNewFormId(e.target.value)}
-                          placeholder="e.g. WORK-STG1-001"
+                          placeholder={`e.g. ${suggestedFormId || `WORK-STG${stage?.stage_number || 1}-001`}`}
                           required
                         />
                       </div>
@@ -1264,7 +1324,7 @@ export default function StageView() {
                           className="form-control form-control-sm"
                           value={newFormTitle}
                           onChange={(e) => setNewFormTitle(e.target.value)}
-                          placeholder="e.g. Batch Work Order"
+                          placeholder={`e.g. ${stage?.stage_name || 'Stage'} Work Order`}
                           required
                         />
                       </div>
@@ -1277,6 +1337,7 @@ export default function StageView() {
                           className="form-control form-control-sm font-mono"
                           value={newBatchNo}
                           onChange={(e) => setNewBatchNo(e.target.value)}
+                          placeholder={`e.g. ${suggestedBatchNo || 'BATCH-2026-01'}`}
                           required
                         />
                       </div>
@@ -1288,6 +1349,7 @@ export default function StageView() {
                           className="form-control form-control-sm"
                           value={newTargetQty}
                           onChange={(e) => setNewTargetQty(e.target.value)}
+                          placeholder="e.g. 500"
                           required
                         />
                       </div>
@@ -1322,7 +1384,7 @@ export default function StageView() {
                           rows={isStage8 ? 3 : 2}
                           value={newDescription}
                           onChange={(e) => setNewDescription(e.target.value)}
-                          placeholder={isStage8 ? 'Enter work order description...' : undefined}
+                          placeholder="Enter work order description..."
                         />
                       </div>
                     </div>
@@ -1498,6 +1560,24 @@ export default function StageView() {
                               </div>
                             </div>
                           )}
+
+                          {isAdmin && isStage9 && (
+                            <DlmsCredentialsSection
+                              mode="edit"
+                              values={editDlmsConfig}
+                              meta={editingForm?.dlms_config_meta || {}}
+                              onChange={(field, val) => {
+                                setEditDlmsConfig((prev) => ({ ...prev, [field]: val }));
+                                setEditDlmsDirty((prev) => ({ ...prev, [field]: true }));
+                              }}
+                              onFetchSecrets={async () => {
+                                const targetId = editingForm?.id || editingForm?.form_id;
+                                if (!targetId) return null;
+                                const res = await stageManagementService.getFormDlmsSecrets(targetId);
+                                return res?.secrets || res?.data || null;
+                              }}
+                            />
+                          )}
                         </div>
                       )
                     }
@@ -1611,7 +1691,7 @@ export default function StageView() {
                           rows={isStage8 ? 3 : 2}
                           value={editFormDescription}
                           onChange={(e) => setEditFormDescription(e.target.value)}
-                          placeholder={isStage8 ? 'Enter work order description...' : undefined}
+                          placeholder="Enter work order description..."
                         />
                       </div>
                     </div>
@@ -1637,130 +1717,149 @@ export default function StageView() {
             )}
 
             {/* 3. VIEW MODE */}
-            {workOrderMode === 'view' && viewingForm && (
-              <div>
-                <div className="row g-3 mb-3 pb-3 border-bottom">
-                  <div className="col-12 col-lg-4">
-                    <div className="px-2 py-2 h-100">
-                      <span className="text-muted small d-block mb-1">Work ID:</span>
-                      <span className="text-primary fw-semibold fs-6 d-inline-flex align-items-center gap-1">
-                        <i className="ti ti-id-badge me-1"></i>{viewingForm.form_id}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="col-12 col-lg-4">
-                    <div className="px-2 py-2 h-100">
-                      <span className="text-muted small d-block mb-1">Form Title:</span>
-                      <span className="text-dark fs-6 fw-semibold d-block">{viewingForm.form_title}</span>
-                      {viewingForm.description && (
-                        <small className="text-secondary d-block mt-0.5">{viewingForm.description}</small>
-                      )}
-                    </div>
-                  </div>
-                  <div className="col-12 col-lg-4">
-                    <div className="px-2 py-2 h-100">
-                      <span className="text-muted small d-block mb-1">Batch & Target:</span>
-                      <span className="text-dark fs-6 fw-semibold">{viewingForm.batch_no || '-'}</span>
-                      <span className="text-secondary fs-6 ms-2">{viewingForm.target_quantity || 0} Meters</span>
-                      {!hideMonthYear && viewingForm.month_year && (
-                        <div className="text-muted mt-1" style={{ fontSize: '11.5px' }}>
-                          <i className="ti ti-calendar me-1 text-primary"></i>Mfg Date: {viewingForm.month_year}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="row g-3 mb-3 pb-3 border-bottom">
-                  <div className="col-12 col-lg-4">
-                    <div className="px-2 py-2 h-100">
-                      <span className="text-muted small d-block mb-1">Assign Status:</span>
-                      {viewingForm.assigned_operator_id ? (
-                        <div>
-                          <span className="badge fs-6 bg-success-subtle text-success border border-success-subtle px-2 py-1 font-sans">
-                            <i className="ti ti-check me-1"></i>Assigned (Stage #{stage.stage_number})
-                          </span>
-                          <div className="text-muted small mt-1">
-                            Assigned by: {viewingForm.reassigned_by || viewingForm.assigned_by || 'Admin'}
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="badge fs-6 bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2 py-1 font-sans">
-                          <i className="ti ti-clock me-1"></i>Unassigned
+            {workOrderMode === 'view' && viewingForm && (() => {
+              const viewDetailsContent = (
+                <div>
+                  <div className="row g-3 mb-3 pb-3 border-bottom">
+                    <div className="col-12 col-md-6">
+                      <div className="py-1 h-100">
+                        <span className="text-muted small d-block mb-1">Work ID:</span>
+                        <span className="text-primary fw-semibold fs-6 d-inline-flex align-items-center gap-1">
+                          <i className="ti ti-id-badge me-1"></i>{viewingForm.form_id}
                         </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="col-12 col-lg-4">
-                    <div className="px-2 py-2 h-100">
-                      <span className="text-muted small d-block mb-1">
-                        <i className="ti ti-user-plus me-1"></i>Created By
-                      </span>
-                      <div className="text-dark fs-6 fw-medium">
-                        {viewingForm.created_by || 'AdminIT (EMP001)'}
                       </div>
-                      <span className="text-secondary text-xs d-block mt-1">
-                        <i className="ti ti-calendar me-1"></i>{formatDateTimeDDMMYYYY(viewingForm.created_at)}
-                      </span>
                     </div>
-                  </div>
-                  <div className="col-12 col-lg-4">
-                    <div className="px-2 py-2 h-100">
-                      <span className="text-muted small d-block mb-1">
-                        <i className="ti ti-refresh me-1"></i>Last Updated By
-                      </span>
-                      <div className="text-dark fs-6 fw-medium">
-                        {viewingForm.updated_by || viewingForm.created_by || 'AdminIT (EMP001)'}
+                    <div className="col-12 col-md-6">
+                      <div className="py-1 h-100">
+                        <span className="text-muted small d-block mb-1">Form Title:</span>
+                        <span className="text-dark fs-6 fw-semibold d-block">{viewingForm.form_title}</span>
+                        {viewingForm.description && (
+                          <small className="text-secondary d-block mt-0.5">{viewingForm.description}</small>
+                        )}
                       </div>
-                      <span className="text-secondary text-xs d-block mt-1">
-                        <i className="ti ti-clock me-1"></i>{formatDateTimeDDMMYYYY(viewingForm.updated_at)}
-                      </span>
                     </div>
-                  </div>
-                </div>
-
-                {isStage8 && (
-                  <div className="mb-3 pb-3 border-bottom">
-                    <h6 className="fw-bold text-dark mb-3">PVC Seal Field Status</h6>
-                    <div className="row g-2">
-                      {STAGE_08_FIELDS.map(({ key, label }) => {
-                        const isActive = viewingForm.print_config?.stage08FieldStatuses?.[key] ?? true;
-                        return (
-                          <div className="col-md-6" key={key}>
-                            <div className="d-flex align-items-center justify-content-between gap-3 border-bottom px-2 py-2">
-                              <span className="fs-6 fw-normal text-dark">{label}</span>
-                              <span
-                                className={`badge fs-6 ${isActive
-                                    ? 'bg-success-subtle text-success border border-success-subtle'
-                                    : 'bg-secondary-subtle text-secondary border'
-                                  }`}
-                              >
-                                {isActive ? 'Active' : 'Inactive'}
-                              </span>
+                    <div className="col-12 col-md-6">
+                      <div className="py-1 h-100">
+                        <span className="text-muted small d-block mb-1">Batch & Target:</span>
+                        <span className="text-dark fs-6 fw-semibold">{viewingForm.batch_no || '-'}</span>
+                        <span className="text-secondary fs-6 ms-2">{viewingForm.target_quantity || 0} Meters</span>
+                        {!hideMonthYear && viewingForm.month_year && (
+                          <div className="text-muted mt-1" style={{ fontSize: '11.5px' }}>
+                            <i className="ti ti-calendar me-1 text-primary"></i>Mfg Date: {viewingForm.month_year}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="col-12 col-md-6">
+                      <div className="py-1 h-100">
+                        <span className="text-muted small d-block mb-1">Assign Status:</span>
+                        {viewingForm.assigned_operator_id ? (
+                          <div>
+                            <span className="badge fs-6 bg-success-subtle text-success border border-success-subtle px-2 py-1 font-sans">
+                              <i className="ti ti-check me-1"></i>Assigned (Stage #{stage.stage_number})
+                            </span>
+                            <div className="text-muted small mt-1">
+                              Assigned by: {viewingForm.reassigned_by || viewingForm.assigned_by || 'Admin'}
                             </div>
                           </div>
-                        );
-                      })}
+                        ) : (
+                          <span className="badge fs-6 bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2 py-1 font-sans">
+                            <i className="ti ti-clock me-1"></i>Unassigned
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                )}
 
-                {hasPrintLayoutEditor && viewingForm.print_config && (
-                  <div className="pb-3 mb-3">
-                    <MeterInteractiveTextEditor
-                      readOnly={true}
-                      actualPrintOnly={isActualPrintOnlyStage}
-                      variableTexts={viewingForm.print_config.variableTexts || []}
-                      logos={viewingForm.print_config.logos || []}
-                      qrCodes={viewingForm.print_config.qrCodes || []}
-                      actualPrintImage={viewingForm.print_config.actualPrintImageUrl || null}
-                      hideHeader={false}
-                    />
+                  <div className="row g-3 mb-3 pb-3 border-bottom">
+                    <div className="col-12 col-md-6">
+                      <div className="py-1 h-100">
+                        <span className="text-muted small d-block mb-1">
+                          <i className="ti ti-user-plus me-1"></i>Created By
+                        </span>
+                        <div className="text-dark fs-6 fw-medium">
+                          {viewingForm.created_by || 'AdminIT (EMP001)'}
+                        </div>
+                        <span className="text-secondary text-xs d-block mt-1">
+                          <i className="ti ti-calendar me-1"></i>{formatDateTimeDDMMYYYY(viewingForm.created_at)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="col-12 col-md-6">
+                      <div className="py-1 h-100">
+                        <span className="text-muted small d-block mb-1">
+                          <i className="ti ti-refresh me-1"></i>Last Updated By
+                        </span>
+                        <div className="text-dark fs-6 fw-medium">
+                          {viewingForm.updated_by || viewingForm.created_by || 'AdminIT (EMP001)'}
+                        </div>
+                        <span className="text-secondary text-xs d-block mt-1">
+                          <i className="ti ti-clock me-1"></i>{formatDateTimeDDMMYYYY(viewingForm.updated_at)}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                )}
 
-              </div>
-            )}
+                  {isAdmin && isStage9 && (
+                    <DlmsCredentialsSection
+                      mode="view"
+                      meta={viewingForm.dlms_config_meta || {}}
+                      onFetchSecrets={async () => {
+                        const targetId = viewingForm?.id || viewingForm?.form_id;
+                        if (!targetId) return null;
+                        const res = await stageManagementService.getFormDlmsSecrets(targetId);
+                        return res?.secrets || res?.data || null;
+                      }}
+                    />
+                  )}
+
+                  {isStage8 && (
+                    <div className="mb-3 pb-3 border-bottom">
+                      <h6 className="fw-bold text-dark mb-3">PVC Seal Field Status</h6>
+                      <div className="row g-2">
+                        {STAGE_08_FIELDS.map(({ key, label }) => {
+                          const isActive = viewingForm.print_config?.stage08FieldStatuses?.[key] ?? true;
+                          return (
+                            <div className="col-md-6" key={key}>
+                              <div className="d-flex align-items-center justify-content-between gap-3 border-bottom px-2 py-2">
+                                <span className="fs-6 fw-normal text-dark">{label}</span>
+                                <span
+                                  className={`badge fs-6 ${isActive
+                                      ? 'bg-success-subtle text-success border border-success-subtle'
+                                      : 'bg-secondary-subtle text-secondary border'
+                                    }`}
+                                >
+                                  {isActive ? 'Active' : 'Inactive'}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+
+              if (hasPrintLayoutEditor && viewingForm.print_config) {
+                return (
+                  <MeterInteractiveTextEditor
+                    splitLayout={true}
+                    readOnly={true}
+                    actualPrintOnly={isActualPrintOnlyStage}
+                    hideControls={isActualPrintOnlyStage}
+                    variableTexts={viewingForm.print_config.variableTexts || []}
+                    logos={viewingForm.print_config.logos || []}
+                    qrCodes={viewingForm.print_config.qrCodes || []}
+                    actualPrintImage={viewingForm.print_config.actualPrintImageUrl || null}
+                    hideHeader={false}
+                    leftTopContent={viewDetailsContent}
+                  />
+                );
+              }
+
+              return viewDetailsContent;
+            })()}
           </div>
         </div>
       )}

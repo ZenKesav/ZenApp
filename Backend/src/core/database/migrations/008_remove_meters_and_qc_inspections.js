@@ -50,30 +50,39 @@ async function up() {
       await client.query(`ALTER TABLE qc_tests ADD COLUMN IF NOT EXISTS inspection_data TEXT DEFAULT NULL;`);
       await client.query(`ALTER TABLE qc_tests ADD COLUMN IF NOT EXISTS test_details TEXT DEFAULT NULL;`);
 
-      await client.query(`
-        INSERT INTO qc_tests (
-          qc_id, qc_name, stage_id, stage_name, meter_no, serial_no, batch_no, status, inspection_data, remarks, test_details, created_at
-        )
-        SELECT
-          COALESCE(qi.qc_id, qi.inspector_id, 'QC001'),
-          COALESCE(qi.qc_name, qi.inspector_id, 'QC Inspector'),
-          COALESCE(qi.stage_id, 0),
-          COALESCE(qi.stage_name, 'QC Inspection'),
-          qi.meter_no,
-          COALESCE(qi.serial_no, qi.meter_no),
-          qi.batch_no,
-          qi.status,
-          qi.inspection_data,
-          qi.remarks,
-          qi.test_details,
-          COALESCE(qi.created_at, CURRENT_TIMESTAMP)
-        FROM qc_inspections qi
-        WHERE NOT EXISTS (
-          SELECT 1 FROM qc_tests qt
-          WHERE qt.id = qi.id
-             OR (qt.meter_no = qi.meter_no AND qt.created_at = qi.created_at)
+      const qiCountRes = await client.query(`SELECT COUNT(*)::int AS cnt FROM qc_inspections`);
+      if (qiCountRes.rows[0].cnt > 0) {
+        const qiColsRes = await client.query(
+          `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'qc_inspections'`
         );
-      `);
+        const qiCols = new Set(qiColsRes.rows.map((r) => r.column_name));
+        const colOrNull = (col, fallback = 'NULL') => (qiCols.has(col) ? `qi.${col}` : fallback);
+
+        await client.query(`
+          INSERT INTO qc_tests (
+            qc_id, qc_name, stage_id, stage_name, meter_no, serial_no, batch_no, status, inspection_data, remarks, test_details, created_at
+          )
+          SELECT
+            COALESCE(${colOrNull('qc_id')}, qi.inspector_id, 'QC001'),
+            COALESCE(${colOrNull('qc_name')}, qi.inspector_id, 'QC Inspector'),
+            COALESCE(${colOrNull('stage_id')}, 0),
+            COALESCE(${colOrNull('stage_name')}, 'QC Inspection'),
+            qi.meter_no,
+            COALESCE(${colOrNull('serial_no')}, qi.meter_no),
+            ${colOrNull('batch_no')},
+            qi.status,
+            qi.inspection_data,
+            qi.remarks,
+            ${colOrNull('test_details')},
+            COALESCE(qi.created_at, CURRENT_TIMESTAMP)
+          FROM qc_inspections qi
+          WHERE NOT EXISTS (
+            SELECT 1 FROM qc_tests qt
+            WHERE qt.id = qi.id
+               OR (qt.meter_no = qi.meter_no AND qt.created_at = qi.created_at)
+          );
+        `);
+      }
       logger.info('[MIGRATION 008] Verified all qc_inspections records exist in qc_tests.');
     }
 

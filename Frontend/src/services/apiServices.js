@@ -93,6 +93,7 @@ export const stageManagementService = {
     return request(`/stages/management/forms/active${query ? `?${query}` : ''}`);
   },
   createForm: (data) => request('/stages/management/forms', { method: 'POST', body: JSON.stringify(data) }),
+  getFormDlmsSecrets: (id) => request(`/stages/management/forms/${id}/dlms-secrets`),
   assignForm: (id, data) => request(`/stages/management/forms/${id}/assign`, { method: 'PUT', body: JSON.stringify(data) }),
   updateForm: (id, data) => request(`/stages/management/forms/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteForm: (id) => request(`/stages/management/forms/${id}`, { method: 'DELETE' }),

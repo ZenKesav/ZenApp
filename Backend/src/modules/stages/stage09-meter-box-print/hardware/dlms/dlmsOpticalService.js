@@ -753,6 +753,40 @@ class DlmsOpticalService {
       }
     }
 
+    // Resolve & validate DLMS credentials for this Work ID before opening optical port
+    const clientAddress = env.DLMS_CLIENT_ADDRESS;
+    const serverAddress = env.DLMS_SERVER_ADDRESS;
+    const dlmsAuthLevel = env.DLMS_AUTH_LEVEL;
+    const dlmsSecurityLevel = env.DLMS_SECURITY_LEVEL;
+    let dlmsPassword = env.DLMS_PASSWORD;
+    let dlmsSystemTitle = env.DLMS_SYSTEM_TITLE;
+    let dlmsBlockCipherKey = env.DLMS_BLOCK_CIPHER_KEY;
+    let dlmsAuthKey = env.DLMS_AUTH_KEY;
+
+    if (work_id) {
+      try {
+        const StageFormModel = require('../../../../admin/models/stageForm.model');
+        const workDlms = await StageFormModel.getDlmsSecrets(work_id);
+        if (workDlms) {
+          if (workDlms.dlms_password) dlmsPassword = workDlms.dlms_password;
+          if (workDlms.dlms_system_title) dlmsSystemTitle = workDlms.dlms_system_title;
+          if (workDlms.dlms_block_cipher_key) dlmsBlockCipherKey = workDlms.dlms_block_cipher_key;
+          if (workDlms.dlms_auth_key) dlmsAuthKey = workDlms.dlms_auth_key;
+          if (workDlms.dlms_password || workDlms.dlms_system_title || workDlms.dlms_block_cipher_key || workDlms.dlms_auth_key) {
+            addLog(`Loaded AES-128 decrypted DLMS credentials for Work ID '${work_id}'.`, 'INFO');
+          }
+        }
+      } catch (dlmsLoadErr) {
+        logger.warn(`[DlmsOpticalService] Could not load Work ID DLMS secrets for ${work_id}: ${dlmsLoadErr.message}`);
+      }
+    }
+
+    if (!dlmsPassword || !dlmsSystemTitle || !dlmsBlockCipherKey || !dlmsAuthKey) {
+      const missingErr = `DLMS password and security keys are not set for Work ID '${work_id || 'Unknown'}'. Please ask Admin to configure DLMS credentials before testing.`;
+      addLog(missingErr, 'ERROR');
+      throw new Error(missingErr);
+    }
+
     // 1. Resolve COM port or Client Tunnel with device isolation
     const effectiveTunnelId = tunnel_id || tunnelId;
     const effectiveDeviceId = device_id || deviceId;
@@ -806,16 +840,7 @@ class DlmsOpticalService {
       throw new Error('SerialPort module is not installed.');
     }
 
-    // 2. Initialize Gurux DLMS Client from environment configuration
-    const clientAddress = env.DLMS_CLIENT_ADDRESS;
-    const serverAddress = env.DLMS_SERVER_ADDRESS;
-    const dlmsAuthLevel = env.DLMS_AUTH_LEVEL;
-    const dlmsSecurityLevel = env.DLMS_SECURITY_LEVEL;
-    const dlmsPassword = env.DLMS_PASSWORD;
-    const dlmsSystemTitle = env.DLMS_SYSTEM_TITLE;
-    const dlmsBlockCipherKey = env.DLMS_BLOCK_CIPHER_KEY;
-    const dlmsAuthKey = env.DLMS_AUTH_KEY;
-
+    // 2. Initialize Gurux DLMS Client using resolved credentials
     let client = await guruxDlms.DlmsClient.create({
       clientAddress,
       serverAddress,

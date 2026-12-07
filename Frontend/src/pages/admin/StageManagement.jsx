@@ -55,9 +55,11 @@ export default function StageManagement() {
   const [isCreateFormOpen, setIsCreateFormOpen] = useState(false);
   const [newFormId, setNewFormId] = useState('');
   const [newFormTitle, setNewFormTitle] = useState('');
-  const [newBatchNo, setNewBatchNo] = useState('BATCH-2026-01');
-  const [newTargetQty, setNewTargetQty] = useState(500);
+  const [newBatchNo, setNewBatchNo] = useState('');
+  const [newTargetQty, setNewTargetQty] = useState('');
   const [newDescription, setNewDescription] = useState('');
+  const [suggestedFormId, setSuggestedFormId] = useState('');
+  const [suggestedBatchNo, setSuggestedBatchNo] = useState('');
   const DEFAULT_VARIABLE_TEXTS = [
     {
       id: 'vt-1',
@@ -108,6 +110,7 @@ export default function StageManagement() {
   // Check if active viewing stage is Meter Box Body Print or NIC Card Inside Print
   const isStage4 = Boolean(viewingStage && Number(viewingStage.stage_number) === 4);
   const isStage8 = Boolean(viewingStage && Number(viewingStage.stage_number) === 8);
+  const isStage9 = Boolean(viewingStage && Number(viewingStage.stage_number) === 9);
   const isStage10 = Boolean(viewingStage && Number(viewingStage.stage_number) === 10);
   const isStage11 = Boolean(viewingStage && Number(viewingStage.stage_number) === 11);
   const isBodyPrintStage = viewingStage && (
@@ -310,11 +313,14 @@ export default function StageManagement() {
     if (!viewingStage) return;
     const sNum = viewingStage.stage_number;
     const seq = String(stageForms.length + 1).padStart(3, '0');
-    setNewFormId(`WORK-STG${sNum}-${seq}`);
-    setNewFormTitle(`${viewingStage.stage_name} Work Order`);
-    setNewBatchNo(`BATCH-2026-${String(stageForms.length + 1).padStart(2, '0')}`);
-    setNewTargetQty(500);
-    setNewDescription(viewingStage.description || 'Front full print');
+    setSuggestedFormId(`WORK-STG${sNum}-${seq}`);
+    setSuggestedBatchNo(`BATCH-2026-${String(stageForms.length + 1).padStart(2, '0')}`);
+    setNewFormId('');
+    setNewFormTitle('');
+    setNewBatchNo('');
+    setNewMonthYear('');
+    setNewTargetQty('');
+    setNewDescription('');
     setNewVariableTexts([
       {
         id: 'vt-1',
@@ -745,13 +751,6 @@ export default function StageManagement() {
               <span>Stage Management</span>
             </h1>
           </div>
-          <button
-            className="btn btn-primary btn-sm px-2.5 py-1"
-            style={{ fontSize: '13px', minHeight: '28px' }}
-            onClick={() => setIsCreateOpen(true)}
-          >
-            Create New Stage
-          </button>
         </div>
       </div>
 
@@ -1282,8 +1281,8 @@ export default function StageManagement() {
             {isBodyPrintStage ? (
               <MeterInteractiveTextEditor
                 splitLayout={true}
-                actualPrintOnly={isStage4}
-                hideControls={isStage4}
+                actualPrintOnly={isStage4 || isStage9}
+                hideControls={isStage4 || isStage9}
                 variableTexts={newVariableTexts}
                 onChangeTexts={setNewVariableTexts}
                 logos={newLogos}
@@ -1317,7 +1316,7 @@ export default function StageManagement() {
                           }}
                           value={newFormId}
                           onChange={(e) => setNewFormId(e.target.value)}
-                          placeholder="e.g. WORK-STG9-001"
+                          placeholder={`e.g. ${suggestedFormId || `WORK-STG${viewingStage?.stage_number || 1}-001`}`}
                           required
                         />
                       </div>
@@ -1338,7 +1337,7 @@ export default function StageManagement() {
                           }}
                           value={newFormTitle}
                           onChange={(e) => setNewFormTitle(e.target.value)}
-                          placeholder="e.g. Meter Box Body Print Work Order"
+                          placeholder={`e.g. ${viewingStage?.stage_name || 'Stage'} Work Order`}
                           required
                         />
                       </div>
@@ -1359,7 +1358,7 @@ export default function StageManagement() {
                           }}
                           value={newBatchNo}
                           onChange={(e) => setNewBatchNo(e.target.value)}
-                          placeholder="e.g. BATCH-2026-01"
+                          placeholder={`e.g. ${suggestedBatchNo || 'BATCH-2026-01'}`}
                           required
                         />
                       </div>
@@ -1381,7 +1380,7 @@ export default function StageManagement() {
                           }}
                           value={newTargetQty}
                           onChange={(e) => setNewTargetQty(e.target.value)}
-                          placeholder="500"
+                          placeholder="e.g. 500"
                           required
                         />
                       </div>
@@ -1441,7 +1440,7 @@ export default function StageManagement() {
                       className="form-control font-mono fw-bold text-primary"
                       value={newFormId}
                       onChange={(e) => setNewFormId(e.target.value)}
-                      placeholder="e.g. WORK-STG1-001"
+                      placeholder={`e.g. ${suggestedFormId || `WORK-STG${viewingStage?.stage_number || 1}-001`}`}
                       required
                     />
                   </div>
@@ -1452,7 +1451,7 @@ export default function StageManagement() {
                       className="form-control"
                       value={newFormTitle}
                       onChange={(e) => setNewFormTitle(e.target.value)}
-                      placeholder="e.g. Standard Assembly Work Order"
+                      placeholder={`e.g. ${viewingStage?.stage_name || 'Stage'} Work Order`}
                       required
                     />
                   </div>
@@ -1466,7 +1465,7 @@ export default function StageManagement() {
                       className="form-control font-mono"
                       value={newBatchNo}
                       onChange={(e) => setNewBatchNo(e.target.value)}
-                      placeholder="e.g. BATCH-2026-01"
+                      placeholder={`e.g. ${suggestedBatchNo || 'BATCH-2026-01'}`}
                       required
                     />
                   </div>
@@ -1478,6 +1477,7 @@ export default function StageManagement() {
                       min="1"
                       value={newTargetQty}
                       onChange={(e) => setNewTargetQty(e.target.value)}
+                      placeholder="e.g. 500"
                       required
                     />
                   </div>
@@ -1537,8 +1537,8 @@ export default function StageManagement() {
             {isBodyPrintStage ? (
               <MeterInteractiveTextEditor
                 splitLayout={true}
-                actualPrintOnly={isStage4}
-                hideControls={isStage4}
+                actualPrintOnly={isStage4 || isStage9}
+                hideControls={isStage4 || isStage9}
                 variableTexts={editVariableTexts}
                 onChangeTexts={setEditVariableTexts}
                 logos={editLogos}

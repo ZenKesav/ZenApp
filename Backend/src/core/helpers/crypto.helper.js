@@ -35,9 +35,54 @@ const verifyToken = (token) => {
   }
 };
 
+const getAes128Key = () => {
+  const raw = process.env.DLMS_CONFIG_ENC_KEY || authConfig.jwtSecret || 'zenmeter_dlms_aes128_key';
+  if (/^[0-9a-fA-F]{32}$/.test(raw)) {
+    return Buffer.from(raw, 'hex');
+  }
+  return crypto.createHash('sha256').update(String(raw)).digest().subarray(0, 16);
+};
+
+const encryptAes128 = (plainText) => {
+  if (plainText === undefined || plainText === null) return null;
+  const text = String(plainText).trim();
+  if (!text) return null;
+  if (text.startsWith('aes128:')) return text;
+
+  const key = getAes128Key();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-128-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `aes128:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+};
+
+const decryptAes128 = (cipherText) => {
+  if (cipherText === undefined || cipherText === null) return null;
+  const raw = String(cipherText).trim();
+  if (!raw) return null;
+  if (!raw.startsWith('aes128:')) return raw;
+
+  const parts = raw.split(':');
+  if (parts.length !== 4) {
+    throw new Error('Invalid AES-128 encrypted payload format.');
+  }
+  const [, ivHex, tagHex, dataHex] = parts;
+  const key = getAes128Key();
+  const decipher = crypto.createDecipheriv('aes-128-gcm', key, Buffer.from(ivHex, 'hex'));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  const decrypted = Buffer.concat([
+    decipher.update(Buffer.from(dataHex, 'hex')),
+    decipher.final()
+  ]);
+  return decrypted.toString('utf8');
+};
+
 module.exports = {
   hashPassword,
   comparePassword,
   generateToken,
-  verifyToken
+  verifyToken,
+  encryptAes128,
+  decryptAes128
 };

@@ -12,6 +12,13 @@ const ALLOWED_ACTUAL_PRINT_MIME = {
 
 const ACTUAL_PRINT_URL_PREFIX = '/api/v1/uploads/actual-print/';
 
+const isAdminUser = (user) => {
+  if (!user || !user.role) return false;
+  const r = String(user.role).toUpperCase().replace(/\s+/g, '_');
+  if (r.includes('SUPERVISOR')) return false;
+  return r === 'ADMIN' || r.includes('ADMIN') || r.includes('IT');
+};
+
 const resolveActualPrintDiskPath = (fileUrl) => {
   if (!fileUrl || typeof fileUrl !== 'string') return null;
   const idx = fileUrl.indexOf(ACTUAL_PRINT_URL_PREFIX);
@@ -97,6 +104,7 @@ const StageFormController = {
         completed_quantity,
         description,
         print_config,
+        dlms_config,
         assigned_operator_id,
         assigned_operator_name,
         status,
@@ -113,6 +121,9 @@ const StageFormController = {
         : (created_by || 'AdminIT (EMP001)');
       const updater = updated_by || creator;
 
+      const isStage9 = Number(stage_number) === 9;
+      const safeDlmsConfig = isStage9 && isAdminUser(req.user) ? dlms_config : undefined;
+
       const form = await StageFormModel.createForm({
         form_id,
         stage_number,
@@ -124,6 +135,7 @@ const StageFormController = {
         completed_quantity,
         description,
         print_config,
+        dlms_config: safeDlmsConfig,
         assigned_operator_id,
         assigned_operator_name,
         status,
@@ -151,10 +163,15 @@ const StageFormController = {
         ? `${req.user.name} (${req.user.employee_id || req.user.role || 'IT'})`
         : (req.body.updated_by || 'AdminIT (EMP001)');
 
-      const updated = await StageFormModel.updateForm(id, {
+      const updatePayload = {
         ...req.body,
         updated_by: updater
-      });
+      };
+      if (!isAdminUser(req.user)) {
+        delete updatePayload.dlms_config;
+      }
+
+      const updated = await StageFormModel.updateForm(id, updatePayload);
 
       return res.status(200).json({
         success: true,
@@ -165,6 +182,26 @@ const StageFormController = {
     } catch (err) {
       const isDuplicate = err.message && (err.message.includes('already exists') || err.message.includes('duplicate') || err.message.includes('used by another'));
       return res.status(isDuplicate ? 409 : 400).json({ success: false, message: err.message });
+    }
+  },
+
+  async getDlmsSecrets(req, res, next) {
+    try {
+      if (!isAdminUser(req.user)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Only Admin can view or decrypt DLMS security credentials.'
+        });
+      }
+      const { id } = req.params;
+      const secrets = await StageFormModel.getDlmsSecrets(id);
+      return res.status(200).json({
+        success: true,
+        secrets,
+        data: secrets
+      });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
     }
   },
 
