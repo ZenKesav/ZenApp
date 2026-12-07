@@ -15,13 +15,13 @@ const getCellStyle = (value) => {
   if (lower.startsWith('fail') || lower.startsWith('nopass')) {
     return { color: '#dc2626', fontWeight: 600 };
   }
-  if (lower.startsWith('pass(') || lower === 'pass') {
-    return { color: '#15803d', fontWeight: 700 };
-  }
   if (lower.startsWith('skip')) {
     return { color: '#64748b' };
   }
-  return { color: '#1e293b' };
+  if (lower.startsWith('pass(') || lower === 'pass') {
+    return { color: '#15803d', fontWeight: 700 };
+  }
+  return { color: '#15803d', fontWeight: 600 };
 };
 
 export default function Stage01TestConsole() {
@@ -152,7 +152,7 @@ export default function Stage01TestConsole() {
               station_id: st === 'left' ? 'STATION_LEFT' : 'STATION_RIGHT',
               status: 'PASSED'
             })
-            .catch(() => {});
+            .catch(() => { });
         });
       }
 
@@ -177,7 +177,7 @@ export default function Stage01TestConsole() {
           checksum: fwChecksum,
           station_id: downloadTarget
         });
-      } catch (_) {}
+      } catch (_) { }
       setDownloadProgress(100);
       setDownloading(false);
       appendDownloadLog(`Download complete. Checksum ${fwChecksum} verified.`, 'success');
@@ -224,22 +224,10 @@ export default function Stage01TestConsole() {
     return (
       <div key={`${stationKey}-${positionName}`} className="border bg-white h-100" style={{ borderColor: '#cbd5e1' }}>
         <div
-          className="px-2 py-1 fw-semibold border-bottom d-flex justify-content-between align-items-center"
+          className="px-2 py-1 fw-semibold border-bottom"
           style={{ backgroundColor: '#f1f5f9', fontSize: '11px', color: '#334155' }}
         >
-          <span>{positionName}</span>
-          {posData.result && (
-            <span
-              className="badge"
-              style={{
-                fontSize: '9px',
-                backgroundColor: posData.result.toLowerCase().startsWith('pass') ? '#dcfce7' : '#fee2e2',
-                color: posData.result.toLowerCase().startsWith('pass') ? '#15803d' : '#dc2626'
-              }}
-            >
-              {posData.result.toLowerCase().startsWith('pass') ? 'PASS' : 'FAIL'}
-            </span>
-          )}
+          {positionName}
         </div>
         {STAGE01_STEPS.map((step, idx) => {
           const val = posData[step.key] || '';
@@ -300,9 +288,8 @@ export default function Stage01TestConsole() {
                 key={tab}
                 type="button"
                 onClick={() => setActiveTab(tab)}
-                className={`btn btn-sm px-3 py-1 fw-semibold ${
-                  isActive ? 'shadow-sm text-white' : 'btn-outline-secondary border-0 text-dark'
-                }`}
+                className={`btn btn-sm px-3 py-1 fw-semibold ${isActive ? 'shadow-sm text-white' : 'btn-outline-secondary border-0 text-dark'
+                  }`}
                 style={{
                   fontSize: '12px',
                   ...(isActive
@@ -314,7 +301,35 @@ export default function Stage01TestConsole() {
               </button>
             );
           })}
-       
+        </div>
+
+        <div className="d-flex align-items-center gap-1">
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-primary py-0 px-2"
+            style={{ fontSize: '11px' }}
+            disabled={Boolean(runningStation)}
+            onClick={() => handleRunTest('left')}
+          >
+            Run Left
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-primary py-0 px-2"
+            style={{ fontSize: '11px' }}
+            disabled={Boolean(runningStation)}
+            onClick={() => handleRunTest('right')}
+          >
+            Run Right
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary py-0 px-2"
+            style={{ fontSize: '11px' }}
+            onClick={handleClearStations}
+          >
+            Clear
+          </button>
         </div>
       </div>
 
