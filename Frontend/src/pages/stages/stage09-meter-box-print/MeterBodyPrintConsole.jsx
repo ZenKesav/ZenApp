@@ -1786,12 +1786,14 @@ export default function MeterBodyPrintConsole({
       lower.includes('application association') ||
       lower.includes('no aare') ||
       lower.includes('hdlc') ||
-      lower.includes('dlms error code') ||
-      lower.includes('obis')
+      lower.includes('dlms') ||
+      lower.includes('obis') ||
+      lower.includes('cl_aarq') ||
+      lower.includes('frame expected')
     ) {
       return {
-        title: 'Unable to Read Meter',
-        message: 'No response was received from the meter. Please make sure the meter is powered on and the optical probe is placed straight and firmly on the meter port, then try again.'
+        title: 'DLMS Error',
+        message: msg
       };
     }
     if (
@@ -2221,11 +2223,13 @@ export default function MeterBodyPrintConsole({
     const iconClass = isError ? 'ti-circle-x' : isWarning ? 'ti-alert-triangle' : 'ti-circle-check';
     return (
       <div
-        className={`d-flex align-items-center gap-2 ${colorClass} ${bgClass} rounded px-2.5 py-1.5 small fw-semibold text-truncate ${extraClass}`.trim()}
+        className={`d-flex align-items-start gap-2 ${colorClass} ${bgClass} rounded px-2.5 py-1.5 small fw-semibold ${extraClass}`.trim()}
         title={readMeterStatusMsg.text}
       >
-        <i className={`ti ${iconClass} fs-6 flex-shrink-0`}></i>
-        <span className="text-truncate">{readMeterStatusMsg.text}</span>
+        <i className={`ti ${iconClass} fs-6 flex-shrink-0 mt-0.5`}></i>
+        <span className="flex-grow-1 text-break" style={{ whiteSpace: 'normal', lineHeight: 1.35 }}>
+          {readMeterStatusMsg.text}
+        </span>
         <span className="text-muted fw-normal font-mono flex-shrink-0 ms-auto" style={{ fontSize: '0.75rem' }}>
           ({readMeterStatusMsg.time})
         </span>

@@ -568,34 +568,37 @@ export default function StageManagement() {
     }
   };
 
-  // Direct Assign / Re-assign Work Order for Stage
+  // Direct Assign / Re-assign Work Order for Stage (only 1 Work ID assigned per stage at a time)
   const handleAssignWorkOrder = async (form) => {
     if (!form || !viewingStage) return;
     const sNum = viewingStage.stage_number;
 
-    // Check if another work order is ALREADY assigned to this stage
-    const alreadyAssigned = stageForms.find(
+    // Check if any other work order(s) are ALREADY assigned to this stage
+    const alreadyAssignedList = stageForms.filter(
       (f) => Boolean(f.assigned_operator_id) && String(f.id) !== String(form.id) && String(f.form_id) !== String(form.form_id)
     );
 
-    if (alreadyAssigned) {
+    if (alreadyAssignedList.length > 0) {
+      const prevIdsText = alreadyAssignedList.map((f) => `'${f.form_id}'`).join(', ');
       const confirmed = await showConfirmAlert({
-        title: 'Re-assign Work ID?',
-        text: `Stage #${sNum} is currently assigned to Work ID '${alreadyAssigned.form_id}'. Do you want to re-assign Stage #${sNum} to '${form.form_id}'?`,
-        icon: 'question',
-        confirmButtonText: 'OK, Re-assign',
+        title: 'Stage Already Assigned',
+        text: `Stage #${sNum} is already assigned to Work ID ${prevIdsText}. Do you want to unassign ${prevIdsText} and assign '${form.form_id}'?`,
+        icon: 'warning',
+        confirmButtonText: 'Yes, Unassign & Assign',
         cancelButtonText: 'Cancel'
       });
       if (!confirmed) return;
 
       try {
-        // 1. Unassign previous work order
-        await stageManagementService.assignForm(alreadyAssigned.id, {
-          assigned_operator_id: null,
-          assigned_operator_name: null,
-          reassigned_by: currentUserName,
-          status: 'ACTIVE'
-        });
+        // 1. Unassign all previously assigned work orders on this stage
+        for (const prevForm of alreadyAssignedList) {
+          await stageManagementService.assignForm(prevForm.id, {
+            assigned_operator_id: null,
+            assigned_operator_name: null,
+            reassigned_by: currentUserName,
+            status: 'ACTIVE'
+          });
+        }
 
         // 2. Assign selected work order to Stage
         await stageManagementService.assignForm(form.id, {
@@ -607,7 +610,7 @@ export default function StageManagement() {
 
         showSuccessAlert(
           'Work ID Re-assigned',
-          `Work ID '${form.form_id}' successfully assigned to Stage #${sNum}! Previous Work ID '${alreadyAssigned.form_id}' has been unassigned.`
+          `Work ID '${form.form_id}' successfully assigned to Stage #${sNum}! Previous Work ID ${prevIdsText} has been unassigned.`
         );
         loadFormsForStage(sNum);
       } catch (err) {

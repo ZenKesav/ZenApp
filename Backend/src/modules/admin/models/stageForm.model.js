@@ -529,6 +529,25 @@ const StageFormModel = {
         );
         if (res.rows && res.rows.length > 0) {
           const updated = parseFormRow(res.rows[0]);
+
+          // Enforce single active assignment per stage: unassign any other work orders on the same stage
+          if (assigned_operator_id) {
+            await db.pgQuery(
+              `UPDATE stage_work_forms
+               SET assigned_operator_id = NULL, assigned_operator_name = NULL, status = 'ACTIVE',
+                   reassigned_by = $1, updated_by = $2, updated_at = CURRENT_TIMESTAMP
+               WHERE stage_number = $3 AND id != $4 AND assigned_operator_id IS NOT NULL`,
+              [reassigned_by || updater, updater, updated.stage_number, updated.id]
+            );
+            memoryForms.forEach((f) => {
+              if (Number(f.stage_number) === Number(updated.stage_number) && f.id !== updated.id && f.assigned_operator_id) {
+                f.assigned_operator_id = null;
+                f.assigned_operator_name = null;
+                f.status = 'ACTIVE';
+              }
+            });
+          }
+
           const idx = memoryForms.findIndex(f => f.id === updated.id || f.form_id === updated.form_id);
           if (idx >= 0) memoryForms[idx] = updated;
           return updated;
@@ -541,6 +560,17 @@ const StageFormModel = {
 
     const form = memoryForms.find(f => String(f.id) === String(idOrFormId) || String(f.form_id) === String(idOrFormId));
     if (!form) throw new Error(`Work form not found for '${idOrFormId}'`);
+
+    if (assigned_operator_id) {
+      memoryForms.forEach((f) => {
+        if (Number(f.stage_number) === Number(form.stage_number) && f.id !== form.id && f.assigned_operator_id) {
+          f.assigned_operator_id = null;
+          f.assigned_operator_name = null;
+          f.status = 'ACTIVE';
+          f.updated_at = nowIso;
+        }
+      });
+    }
 
     form.assigned_operator_id = assigned_operator_id;
     form.assigned_operator_name = assigned_operator_name;
