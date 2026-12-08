@@ -17,6 +17,14 @@ export const stage09Service = {
   stopLaserSession: (data = {}) => request('/stages/stage09/laser-stop', { method: 'POST', body: JSON.stringify(data) }),
   getLaserSessionStatus: () => request('/stages/stage09/laser-session-status'),
   simulateLaserAsk: (data = {}) => request('/stages/stage09/laser-simulate-ask', { method: 'POST', body: JSON.stringify(data) }),
+  getPcbStatus: (params = {}) => {
+    const query = new URLSearchParams(params).toString();
+    return request(`/stages/stage09/pcb-status${query ? `?${query}` : ''}`);
+  },
+  connectPcbPort: (data = {}) => request('/stages/stage09/pcb-connect', { method: 'POST', body: JSON.stringify(data) }),
+  disconnectPcbPort: (data = {}) => request('/stages/stage09/pcb-disconnect', { method: 'POST', body: JSON.stringify(data) }),
+  sendPcbCommand: (data = {}) => request('/stages/stage09/pcb-send', { method: 'POST', body: JSON.stringify(data) }),
+  getPcbMessages: () => request('/stages/stage09/pcb-messages'),
   readMeter: (data = {}) => request('/stages/stage09/read-meter', { method: 'POST', body: JSON.stringify(data) }),
   saveMeter: (data = {}) => request('/stages/stage09/save-meter', { method: 'POST', body: JSON.stringify(data) }),
   updateMeter: (id, data = {}) => request(`/stages/stage09/record/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),

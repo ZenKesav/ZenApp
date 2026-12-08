@@ -16,6 +16,7 @@
 
 import webSerialService from './webSerialService';
 import laserWebSerialService from './laserWebSerialService';
+import pcbWebSerialService from './pcbWebSerialService';
 import hardwarePortLockService, { extractPortIdentifier } from './hardwarePortLockService';
 import localHardwareAgentService from './localHardwareAgentService';
 import { jigService } from '../apiServices';
@@ -361,6 +362,27 @@ class UnifiedHardwarePortManager {
           source: 'local_agent',
           details: result
         };
+      } else if (role === 'pcb') {
+        const result = await pcbWebSerialService.connectLocalAgent(targetComPath, displayLabel, {
+          ...config,
+          stageId,
+          stageName: stageName || `Stage ${stageId}`,
+          portType: portType || 'PCB Port'
+        });
+
+        try {
+          localStorage.setItem('zenmeter_pcb_was_connected', 'true');
+          localStorage.setItem('zenmeter_pcb_last_port', displayLabel);
+          localStorage.setItem('zenmeter_pcb_source', 'local_agent');
+          localStorage.setItem('zenmeter_pcb_manual_disconnect', 'false');
+        } catch (_) { }
+
+        return {
+          success: true,
+          portName: displayLabel,
+          source: 'local_agent',
+          details: result
+        };
       } else {
         const result = await webSerialService.connectLocalAgent(targetComPath, displayLabel, operatorId, {
           ...config,
@@ -431,6 +453,8 @@ class UnifiedHardwarePortManager {
           port: targetPort,
           baudRate: config.baudRate || 9600
         });
+      } else if (role === 'pcb') {
+        serverRes = await pcbWebSerialService.connectServerPort(targetPort, cleanPortName, config);
       } else if (Number(stageId) === 8) {
         const stage08Module = await import('../stages/stage08.service');
         const s8Service = stage08Module.stage08Service || stage08Module.default;
@@ -516,6 +540,29 @@ class UnifiedHardwarePortManager {
         localStorage.setItem(`zenmeter_laser_last_port`, cleanPortName);
         localStorage.setItem(`zenmeter_laser_source`, 'client_webserial');
         localStorage.setItem(`zenmeter_laser_manual_disconnect`, 'false');
+      } catch (_) { }
+
+      return {
+        success: true,
+        portName: cleanPortName,
+        source: 'client_webserial',
+        details: result
+      };
+
+    } else if (role === 'pcb') {
+      const pcbConfig = {
+        ...config,
+        stageId,
+        stageName: stageName || `Stage ${stageId}`,
+        portType: portType || 'PCB Port'
+      };
+      result = await pcbWebSerialService.connectWebSerial(portObj, cleanPortName, pcbConfig);
+
+      try {
+        localStorage.setItem('zenmeter_pcb_was_connected', 'true');
+        localStorage.setItem('zenmeter_pcb_last_port', cleanPortName);
+        localStorage.setItem('zenmeter_pcb_source', 'client_webserial');
+        localStorage.setItem('zenmeter_pcb_manual_disconnect', 'false');
       } catch (_) { }
 
       return {

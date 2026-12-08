@@ -18,6 +18,13 @@ router.post('/laser-stop', optionalAuth, Stage09Controller.stopLaserSession);
 router.get('/laser-session-status', optionalAuth, Stage09Controller.getLaserSessionStatus);
 router.post('/laser-simulate-ask', optionalAuth, Stage09Controller.simulateLaserAsk);
 
+// PCB Controller Port Endpoints (Automated Stage 09 Handshake)
+router.get('/pcb-status', optionalAuth, Stage09Controller.checkPcbStatus);
+router.post('/pcb-connect', optionalAuth, Stage09Controller.connectPcbPort);
+router.post('/pcb-disconnect', optionalAuth, Stage09Controller.disconnectPcbPort);
+router.post('/pcb-send', optionalAuth, Stage09Controller.sendPcbCommand);
+router.get('/pcb-messages', optionalAuth, Stage09Controller.getPcbMessages);
+
 // Meter Optical DLMS Reading & Printing
 router.post('/read-meter', optionalAuth, Stage09Controller.readMeter);
 router.post('/save-meter', optionalAuth, validateSaveMeter, Stage09Controller.saveMeter);

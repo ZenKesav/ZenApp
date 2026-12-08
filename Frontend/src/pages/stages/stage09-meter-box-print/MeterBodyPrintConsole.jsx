@@ -10,6 +10,7 @@ import Modal from '../../../components/common/Modal/Modal';
 import { Pagination } from '../../../components/CommonComponents';
 import webSerialService from '../../../services/common/webSerialService';
 import laserWebSerialService from '../../../services/common/laserWebSerialService';
+import pcbWebSerialService from '../../../services/common/pcbWebSerialService';
 import hardwarePortLockService, { extractPortIdentifier } from '../../../services/common/hardwarePortLockService';
 import unifiedHardwarePortManager from '../../../services/common/unifiedHardwarePortManager';
 import localHardwareAgentService from '../../../services/common/localHardwareAgentService';
@@ -483,6 +484,47 @@ export default function MeterBodyPrintConsole({
 
   const [showUsbSettings, setShowUsbSettings] = useState(false);
   const [showLaserSettings, setShowLaserSettings] = useState(false);
+  const [showPcbSettings, setShowPcbSettings] = useState(false);
+
+  // PCB Port Serial COM Port State & Automated Handshake State
+  const [pcbStatus, setPcbStatus] = useState({
+    connected: false,
+    port: null,
+    friendlyName: null,
+    source: 'disconnected',
+    baudRate: 9600,
+    checking: false
+  });
+  const pcbStatusRef = useRef(pcbStatus);
+  pcbStatusRef.current = pcbStatus;
+  const [selectedPcbPort, setSelectedPcbPort] = useState(() => {
+    try {
+      const p = localStorage.getItem('zenmeter_pcb_last_port') || '';
+      const clean = extractPortKey(p) || p;
+      return !isDummyPortName(clean) ? clean : '';
+    } catch (_) {
+      return '';
+    }
+  });
+  const [pcbSerialConfig, setPcbSerialConfig] = useState(() => {
+    try {
+      const saved = localStorage.getItem('zenmeter_pcb_serial_config');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        delete parsed.comPortLabel;
+        return { ...DEFAULT_SERIAL_CONFIG, ...parsed, comPortLabel: '' };
+      }
+    } catch (_) { }
+    return { ...DEFAULT_SERIAL_CONFIG, comPortLabel: '' };
+  });
+  const [pcbPortOptions, setPcbPortOptions] = useState([]);
+  // PCB Flow States: 'DISCONNECTED' | 'WAITING_PORTS' | 'INIT_STATUS' | 'INIT_PREPARE' | 'WAIT_READY' | 'WAIT_10S' | 'READING_METER' | 'PRINTING'
+  const [pcbFlowState, setPcbFlowState] = useState('DISCONNECTED');
+  const pcbFlowStateRef = useRef(pcbFlowState);
+  pcbFlowStateRef.current = pcbFlowState;
+  const [pcbWaitSeconds, setPcbWaitSeconds] = useState(0);
+  const [pcbControllerAck, setPcbControllerAck] = useState(false);
+  const pcbWaitTimerRef = useRef(null);
 
   const updateUsbConfig = (key, value) => {
     setUsbSerialConfig(prev => {
@@ -517,20 +559,28 @@ export default function MeterBodyPrintConsole({
     try {
       const optState = opticalStatusRef.current;
       const lasState = laserStatusRef.current;
+      const pcbState = pcbStatusRef.current;
       const optList = await unifiedHardwarePortManager.getAvailablePorts(
         'optical',
         9,
-        lasState?.connected ? lasState.port : null,
+        lasState?.connected ? lasState.port : (pcbState?.connected ? pcbState.port : null),
         optState?.connected ? optState.port : null
       );
       setOpticalPortOptions(optList);
       const lasList = await unifiedHardwarePortManager.getAvailablePorts(
         'laser',
         9,
-        optState?.connected ? optState.port : null,
+        optState?.connected ? optState.port : (pcbState?.connected ? pcbState.port : null),
         lasState?.connected ? lasState.port : null
       );
       setLaserPortOptions(lasList);
+      const pcbList = await unifiedHardwarePortManager.getAvailablePorts(
+        'pcb',
+        9,
+        optState?.connected ? optState.port : (lasState?.connected ? lasState.port : null),
+        pcbState?.connected ? pcbState.port : null
+      );
+      setPcbPortOptions(pcbList);
     } catch (_) { }
   };
 
@@ -540,7 +590,7 @@ export default function MeterBodyPrintConsole({
       refreshHardwarePortOptions();
     });
     return () => unsub();
-  }, [opticalStatus.connected, opticalStatus.port, laserStatus.connected, laserStatus.port, activePortLocks]);
+  }, [opticalStatus.connected, opticalStatus.port, laserStatus.connected, laserStatus.port, pcbStatus.connected, pcbStatus.port, activePortLocks]);
 
   // Restore Local Hardware Agent connections on page reload (F5) & watch for Device Manager unplugs
   useEffect(() => {
@@ -763,6 +813,92 @@ export default function MeterBodyPrintConsole({
     }
   };
 
+  // Direct connect / disconnect handlers for PCB Port
+  const handleDirectConnectPcb = async () => {
+    if (pcbStatus.checking) return;
+    const targetPort = selectedPcbPort || (pcbPortOptions.find(o => !o.isTaken)?.value);
+    if (!targetPort) {
+      if (!unifiedHardwarePortManager.isServerMachine()) {
+        try {
+          const paired = await unifiedHardwarePortManager.pairNewPort('pcb');
+          if (paired) {
+            setSelectedPcbPort(paired.friendlyName);
+            await refreshHardwarePortOptions();
+            return await handleDirectConnectPcb();
+          }
+        } catch (e) {
+          if (e.name !== 'NotFoundError') {
+            showErrorAlert('Port Pair Notice', e.message);
+          }
+        }
+        return;
+      }
+      showErrorAlert('No Port Selected', 'Please select a COM port from the dropdown.');
+      return;
+    }
+    setPcbStatus(prev => ({ ...prev, checking: true }));
+    try {
+      const res = await unifiedHardwarePortManager.connectPort({
+        role: 'pcb',
+        portName: targetPort,
+        stageId: 9,
+        stageName: 'Stage 9',
+        portType: 'PCB Port',
+        config: pcbSerialConfig
+      });
+      setSelectedPcbPort(res.portName);
+      setPcbStatus({
+        connected: true,
+        port: res.portName,
+        friendlyName: res.portName,
+        baudRate: pcbSerialConfig.baudRate,
+        source: res.source || 'client_webserial',
+        checking: false
+      });
+      setShowPcbSettings(false);
+    } catch (err) {
+      setPcbStatus(prev => ({ ...prev, connected: false, checking: false }));
+      showErrorAlert('PCB Port Connection Failed', err.message);
+    }
+  };
+
+  const handleDisconnectPcbPort = async () => {
+    if (pcbWaitTimerRef.current) {
+      clearInterval(pcbWaitTimerRef.current);
+      pcbWaitTimerRef.current = null;
+    }
+    setPcbWaitSeconds(0);
+    setPcbControllerAck(false);
+    setPcbFlowState('DISCONNECTED');
+    try {
+      await pcbWebSerialService.disconnect();
+      localStorage.setItem('zenmeter_pcb_manual_disconnect', 'true');
+      localStorage.setItem('zenmeter_pcb_was_connected', 'false');
+    } catch (_) { }
+    setPcbStatus({
+      connected: false,
+      port: null,
+      friendlyName: null,
+      source: 'disconnected',
+      baudRate: pcbSerialConfig.baudRate,
+      checking: false
+    });
+  };
+
+  const handleTogglePcbConnection = async () => {
+    if (pcbStatus.connected) {
+      await handleDisconnectPcbPort();
+    } else {
+      await handleDirectConnectPcb();
+    }
+  };
+
+  const handleResetPcbPorts = async () => {
+    await handleDisconnectPcbPort();
+    setSelectedPcbPort('');
+    await refreshHardwarePortOptions();
+  };
+
   const isEmptyValue = (val) => {
     if (!val) return true;
     const str = String(val).trim();
@@ -826,13 +962,19 @@ export default function MeterBodyPrintConsole({
 
   // When all 3 data are read & saved to DB (hasValidMeterData === true), DISABLE Read Meter.
   // When read data is incomplete (isIncompleteRead === true), operator must click Reset to re-enable Read Meter.
+  // When PCB Port is connected, Read Meter is ONLY enabled after "machine is ready" + 10s wait completes (pcbFlowState === 'READING_METER').
+  const isPcbReadLocked = Boolean(
+    pcbStatus.connected && pcbFlowState !== 'READING_METER'
+  );
+
   const isReadMeterDisabled = Boolean(
     !opticalStatus.connected ||
     isReadingOptical ||
     !activeFormId ||
     activeFormId === 'UNASSIGNED' ||
     hasValidMeterData ||
-    isIncompleteRead
+    isIncompleteRead ||
+    isPcbReadLocked
   );
 
   // Reset handler: removes old read meter data, resets config, hides Reset button, and re-enables Read Meter
@@ -1821,15 +1963,16 @@ export default function MeterBodyPrintConsole({
   };
 
   // Handle Reading Meter via Optical Probe DLMS
-  const handleReadMeterOptical = async () => {
+  const handleReadMeterOptical = async (options = {}) => {
+    const silentAlerts = Boolean(options && !options.nativeEvent && options.silentAlerts);
     if (!opticalStatus.connected) {
-      showErrorAlert('Optical Cable Required', 'Optical cable is disconnected. Please connect the USB Optical Cable before reading meter.');
-      return;
+      if (!silentAlerts) showErrorAlert('Optical Cable Required', 'Optical cable is disconnected. Please connect the USB Optical Cable before reading meter.');
+      return { success: false, reason: 'optical_disconnected' };
     }
 
     if (!activeFormId || activeFormId === 'UNASSIGNED') {
-      showErrorAlert('Work Order Required', 'Please select an active Work ID first before reading a meter.');
-      return;
+      if (!silentAlerts) showErrorAlert('Work Order Required', 'Please select an active Work ID first before reading a meter.');
+      return { success: false, reason: 'no_work_order' };
     }
 
     const targetLimitError = checkOperatorTargetLimitReached();
@@ -1840,8 +1983,8 @@ export default function MeterBodyPrintConsole({
         { id: Date.now(), time: new Date().toLocaleTimeString(), msg: `BLOCKED: ${targetLimitError}`, status: 'ERROR' },
         ...prev
       ]);
-      showErrorAlert('Batch Target Completed', targetLimitError);
-      return;
+      if (!silentAlerts) showErrorAlert('Batch Target Completed', targetLimitError);
+      return { success: false, reason: 'target_reached' };
     }
 
     setReadMeterStatusMsg(null);
@@ -1957,7 +2100,8 @@ export default function MeterBodyPrintConsole({
           ]);
 
           // Show compact small modal popup to operator explaining why DB was not saved
-          await Swal.fire({
+          if (!silentAlerts) {
+            await Swal.fire({
             width: '380px',
             padding: '0.75rem',
             showCancelButton: true,
@@ -2018,7 +2162,8 @@ export default function MeterBodyPrintConsole({
               if (cancelBtn) cancelBtn.style.fontSize = '10px';
             }
           });
-          return;
+          }
+          return { success: false, reason: 'incomplete_read' };
         }
 
         // =========================================================================
@@ -2108,6 +2253,7 @@ export default function MeterBodyPrintConsole({
             ...prev
           ]);
         }
+        return { success: !isAlreadyPrinted, meterData: validRecordData, reason: isAlreadyPrinted ? 'already_printed' : null };
       } else {
         setLastReadMeterData(null);
         throw new Error(res?.message || 'Incomplete meter data received from optical probe.');
@@ -2154,42 +2300,44 @@ export default function MeterBodyPrintConsole({
           { id: Date.now(), time: timeLabel, msg: `[DB SAVE REJECTED] Missing: ${missingText}. All 3 numbers are required. Record NOT saved to DB.`, status: 'ERROR' },
           ...prev
         ]);
-        await Swal.fire({
-          width: '380px',
-          padding: '0.75rem',
-          showCancelButton: true,
-          confirmButtonText: 'Understood',
-          cancelButtonText: 'Cancel',
-          confirmButtonColor: '#dc3545',
-          cancelButtonColor: '#6c757d',
-          buttonsStyling: false,
-          customClass: {
-            popup: 'rounded-3 shadow border p-2.5',
-            actions: 'gap-2 mt-2 w-100 justify-content-end',
-            confirmButton: 'btn btn-sm btn-danger px-2.5 py-1 fw-semibold',
-            cancelButton: 'btn btn-sm btn-secondary px-2.5 py-1 fw-semibold'
-          },
-          html: `
-            <div class="text-start" style="font-size: 10px;">
-              <div class="d-flex align-items-center gap-1.5 mb-2 pb-1 border-bottom text-danger fw-bold" style="font-size: 8px; text-transform: uppercase; letter-spacing: 0.5px;">
-                <i class="ti ti-alert-triangle fs-6"></i>
-                <span>Meter Read Incomplete — Not Saved to Database</span>
-              </div>
-              <div class="alert alert-danger mb-0 p-2 rounded-2" style="font-size: 9px; line-height: 1.4;">
-                <div>
-                  Cannot save to database. All 3 numbers (Serial No, IMEI No, and NIC Sr.No) are required from the meter.
-                  Missing: <span class="badge bg-danger text-white py-0.5 px-1">${missingText}</span>.
+        if (!silentAlerts) {
+          await Swal.fire({
+            width: '380px',
+            padding: '0.75rem',
+            showCancelButton: true,
+            confirmButtonText: 'Understood',
+            cancelButtonText: 'Cancel',
+            confirmButtonColor: '#dc3545',
+            cancelButtonColor: '#6c757d',
+            buttonsStyling: false,
+            customClass: {
+              popup: 'rounded-3 shadow border p-2.5',
+              actions: 'gap-2 mt-2 w-100 justify-content-end',
+              confirmButton: 'btn btn-sm btn-danger px-2.5 py-1 fw-semibold',
+              cancelButton: 'btn btn-sm btn-secondary px-2.5 py-1 fw-semibold'
+            },
+            html: `
+              <div class="text-start" style="font-size: 10px;">
+                <div class="d-flex align-items-center gap-1.5 mb-2 pb-1 border-bottom text-danger fw-bold" style="font-size: 8px; text-transform: uppercase; letter-spacing: 0.5px;">
+                  <i class="ti ti-alert-triangle fs-6"></i>
+                  <span>Meter Read Incomplete — Not Saved to Database</span>
+                </div>
+                <div class="alert alert-danger mb-0 p-2 rounded-2" style="font-size: 9px; line-height: 1.4;">
+                  <div>
+                    Cannot save to database. All 3 numbers (Serial No, IMEI No, and NIC Sr.No) are required from the meter.
+                    Missing: <span class="badge bg-danger text-white py-0.5 px-1">${missingText}</span>.
+                  </div>
                 </div>
               </div>
-            </div>
-          `,
-          didOpen: () => {
-            const confirmBtn = Swal.getConfirmButton();
-            const cancelBtn = Swal.getCancelButton();
-            if (confirmBtn) confirmBtn.style.fontSize = '10px';
-            if (cancelBtn) cancelBtn.style.fontSize = '10px';
-          }
-        });
+            `,
+            didOpen: () => {
+              const confirmBtn = Swal.getConfirmButton();
+              const cancelBtn = Swal.getCancelButton();
+              if (confirmBtn) confirmBtn.style.fontSize = '10px';
+              if (cancelBtn) cancelBtn.style.fontSize = '10px';
+            }
+          });
+        }
       } else {
         const friendly = formatFriendlyOpticalError(errMsg);
         setReadMeterStatusMsg({
@@ -2204,10 +2352,11 @@ export default function MeterBodyPrintConsole({
         if (errMsg.toLowerCase().includes('target reached')) {
           await loadSavedRecords(activeFormId);
         }
-        if (friendly.title.includes('Optical Cable Not Connected') || friendly.title.includes('Batch Target')) {
+        if (!silentAlerts && (friendly.title.includes('Optical Cable Not Connected') || friendly.title.includes('Batch Target'))) {
           showErrorAlert(friendly.title, friendly.message);
         }
       }
+      return { success: false, reason: errMsg || 'read_failed' };
     } finally {
       setIsReadingOptical(false);
     }
@@ -2996,37 +3145,41 @@ export default function MeterBodyPrintConsole({
   // When user clicks "Laser Print", do NOT send data immediately.
   // Wait on Laser Machine serial port for F1, F2, F3 queries.
   // The "Laser Print" button hides, and "Stop Laser" button is shown.
-  const handleStartLaserPrint = async () => {
-    if (isLaserActive || isPrinting) return;
+  const handleStartLaserPrint = async (options = {}) => {
+    const silentAlerts = Boolean(options && !options.nativeEvent && options.silentAlerts);
+    const overrideMeter = (options && !options.nativeEvent && options.overrideMeterData) ? options.overrideMeterData : null;
+    const effectiveMeter = overrideMeter || lastReadMeterData;
+
+    if (isLaserActive || isPrinting) return false;
 
     if (!laserStatus.connected) {
-      showErrorAlert('Laser COM Port Required', 'Laser Machine serial COM port is disconnected. Please connect the Laser COM port first.');
-      return;
+      if (!silentAlerts) showErrorAlert('Laser COM Port Required', 'Laser Machine serial COM port is disconnected. Please connect the Laser COM port first.');
+      return false;
     }
 
-    if (!opticalStatus.connected && !lastReadMeterData?.isDemo && !lastReadMeterData?.savedToDb) {
-      showErrorAlert('Optical Cable Required', 'Optical cable is disconnected. Please connect the USB Optical Cable or use Demo Read Meter to execute Laser Print.');
-      return;
+    if (!opticalStatus.connected && !effectiveMeter?.isDemo && !effectiveMeter?.savedToDb) {
+      if (!silentAlerts) showErrorAlert('Optical Cable Required', 'Optical cable is disconnected. Please connect the USB Optical Cable or use Demo Read Meter to execute Laser Print.');
+      return false;
     }
 
     if (!activeWorkForm?.assigned_operator_id && !isSupervisor && !isQC && !isAdmin) {
-      showErrorAlert('Operator Assignment Required', 'Cannot proceed. Please assign an operator to this stage in Stage Management first.');
-      return;
+      if (!silentAlerts) showErrorAlert('Operator Assignment Required', 'Cannot proceed. Please assign an operator to this stage in Stage Management first.');
+      return false;
     }
 
-    if (isMeterAlreadyPrinted) {
-      showErrorAlert('Meter Already Printed', 'This meter has already been laser printed. Duplicate printing is prohibited.');
-      return;
+    if (!overrideMeter && isMeterAlreadyPrinted) {
+      if (!silentAlerts) showErrorAlert('Meter Already Printed', 'This meter has already been laser printed. Duplicate printing is prohibited.');
+      return false;
     }
 
-    if (missingMeterFields.length > 0) {
-      showErrorAlert('Missing Meter Details', `Cannot print: ${missingMeterFields.join(', ')} is missing. Please re-update meter details before laser printing.`);
-      return;
+    if (!overrideMeter && missingMeterFields.length > 0) {
+      if (!silentAlerts) showErrorAlert('Missing Meter Details', `Cannot print: ${missingMeterFields.join(', ')} is missing. Please re-update meter details before laser printing.`);
+      return false;
     }
 
-    if (!hasValidMeterData || !lastReadMeterData || !lastReadMeterData.serialNo) {
-      showErrorAlert('Meter Reading Required', 'Please read a meter using the "Read Meter" button first before executing Laser Print.');
-      return;
+    if (!effectiveMeter || !effectiveMeter.serialNo || (!overrideMeter && !hasValidMeterData)) {
+      if (!silentAlerts) showErrorAlert('Meter Reading Required', 'Please read a meter using the "Read Meter" button first before executing Laser Print.');
+      return false;
     }
 
     const targetLimitError = checkOperatorTargetLimitReached();
@@ -3035,11 +3188,11 @@ export default function MeterBodyPrintConsole({
         { id: Date.now(), time: new Date().toLocaleTimeString(), msg: `BLOCKED: ${targetLimitError}`, status: 'ERROR' },
         ...prev
       ]);
-      showErrorAlert('Batch Target Reached', targetLimitError);
-      return;
+      if (!silentAlerts) showErrorAlert('Batch Target Reached', targetLimitError);
+      return false;
     }
 
-    const targetSerial = String(lastReadMeterData.serialNo).trim();
+    const targetSerial = String(effectiveMeter.serialNo).trim();
     const targetLaserPort = selectedLaserPort || laserStatus.port || null;
     const nowTime = new Date().toLocaleTimeString();
 
@@ -3060,14 +3213,14 @@ export default function MeterBodyPrintConsole({
       if (laserStatus.source === 'client_webserial' || laserStatus.source === 'local_agent') {
         laserWebSerialService.startLaserSession({
           serialNo: targetSerial,
-          imeiNo: lastReadMeterData.imeiNo || currentConfig.imei || null,
-          nicSrNo: lastReadMeterData.nicSrNo || currentConfig.nicsrno || null
+          imeiNo: effectiveMeter.imeiNo || currentConfig.imei || null,
+          nicSrNo: effectiveMeter.nicSrNo || currentConfig.nicsrno || null
         });
       } else {
         await stage09Service.startLaserSession({
           meter_serial_no: targetSerial,
-          imei_no: lastReadMeterData.imeiNo || currentConfig.imei || null,
-          nic_sr_no: lastReadMeterData.nicSrNo || currentConfig.nicsrno || null,
+          imei_no: effectiveMeter.imeiNo || currentConfig.imei || null,
+          nic_sr_no: effectiveMeter.nicSrNo || currentConfig.nicsrno || null,
           port: targetLaserPort
         });
 
@@ -3094,6 +3247,7 @@ export default function MeterBodyPrintConsole({
           } catch (_) { }
         }, 500);
       }
+      return true;
     } catch (err) {
       console.error('Error starting laser session:', err);
       setIsLaserActive(false);
@@ -3101,14 +3255,16 @@ export default function MeterBodyPrintConsole({
         clearInterval(laserPollTimerRef.current);
         laserPollTimerRef.current = null;
       }
-      showErrorAlert('Laser Start Failed', err.message || 'Could not arm laser communication.');
+      if (!silentAlerts) showErrorAlert('Laser Start Failed', err.message || 'Could not arm laser communication.');
+      return false;
     }
   };
 
   // Stop Laser Print Session:
   // When operator clicks "Stop Laser", stop serial communication (no more responding to F1/F2/F3).
   // If data was queried and transmitted, persist print in PostgreSQL DB and refresh records.
-  const handleStopLaserPrint = async () => {
+  const handleStopLaserPrint = async (options = {}) => {
+    const silentAlerts = Boolean(options && !options.nativeEvent && options.silentAlerts);
     if (laserPollTimerRef.current) {
       clearInterval(laserPollTimerRef.current);
       laserPollTimerRef.current = null;
@@ -3225,23 +3381,27 @@ export default function MeterBodyPrintConsole({
 
             await loadSavedRecords(activeForm?.form_id || activeFormId);
 
-            showSuccessAlert(
-              'Laser Print Completed',
-              `Print Status: ${updatedRecord.print || 'printed'}\nPrint At: ${printedTimeStr}`
-            );
+            if (!silentAlerts) {
+              showSuccessAlert(
+                'Laser Print Completed',
+                `Print Status: ${updatedRecord.print || 'printed'}\nPrint At: ${printedTimeStr}`
+              );
+            }
           } else {
-            showErrorAlert('Laser Print Update Failed', res?.message || 'Could not update print record.');
+            if (!silentAlerts) showErrorAlert('Laser Print Update Failed', res?.message || 'Could not update print record.');
           }
         }
       } else {
-        showSuccessAlert(
-          'Laser Stopped',
-          'Laser communication stopped.'
-        );
+        if (!silentAlerts) {
+          showSuccessAlert(
+            'Laser Stopped',
+            'Laser communication stopped.'
+          );
+        }
       }
     } catch (err) {
       console.error('Error stopping laser print:', err);
-      showErrorAlert('Stop Laser Error', err.message || 'Error stopping laser communication.');
+      if (!silentAlerts) showErrorAlert('Stop Laser Error', err.message || 'Error stopping laser communication.');
     } finally {
       setIsPrinting(false);
       setIsLaserActive(false);
@@ -3260,6 +3420,224 @@ export default function MeterBodyPrintConsole({
       setLaserQueryStatus({ f1: false, f2: false, f3: false });
     }
   };
+
+  // Refs for latest handlers used inside PCB Port automation callbacks
+  const handleReadMeterOpticalRef = useRef(handleReadMeterOptical);
+  handleReadMeterOpticalRef.current = handleReadMeterOptical;
+  const handleStartLaserPrintRef = useRef(handleStartLaserPrint);
+  handleStartLaserPrintRef.current = handleStartLaserPrint;
+  const handleStopLaserPrintRef = useRef(handleStopLaserPrint);
+  handleStopLaserPrintRef.current = handleStopLaserPrint;
+
+  // PCB Port Automation: Auto-open Telemetry Stream and start Init when all 3 ports connect
+  useEffect(() => {
+    if (!pcbStatus.connected) {
+      if (pcbWaitTimerRef.current) {
+        clearInterval(pcbWaitTimerRef.current);
+        pcbWaitTimerRef.current = null;
+      }
+      setPcbWaitSeconds(0);
+      setPcbControllerAck(false);
+      setPcbFlowState('DISCONNECTED');
+      return;
+    }
+
+    if (!opticalStatus.connected || !laserStatus.connected) {
+      if (pcbFlowStateRef.current !== 'WAITING_PORTS') {
+        setPcbFlowState('WAITING_PORTS');
+      }
+      return;
+    }
+
+    if (pcbFlowStateRef.current === 'DISCONNECTED' || pcbFlowStateRef.current === 'WAITING_PORTS') {
+      setShowTerminal(true);
+      setPcbFlowState('INIT_STATUS');
+      const timeNow = new Date().toLocaleTimeString();
+      setPrintLogs(prev => [
+        { id: Date.now(), time: timeNow, msg: '[PCB INIT] All 3 ports (Optical, Laser, PCB) connected. Sending "STATUS_REQUEST"...', status: 'INFO' },
+        ...prev
+      ]);
+      const sendStatusReq = () => {
+        if (!pcbStatusRef.current.connected || pcbFlowStateRef.current !== 'INIT_STATUS') return;
+        pcbWebSerialService.sendCommand('STATUS_REQUEST').catch((err) => {
+          setPrintLogs(prev => [
+            { id: Date.now(), time: new Date().toLocaleTimeString(), msg: `[PCB ERROR] Failed to send STATUS_REQUEST: ${err.message}`, status: 'ERROR' },
+            ...prev
+          ]);
+        });
+      };
+      const initDelayTimer = setTimeout(sendStatusReq, 300);
+      const initRetryTimer = setInterval(sendStatusReq, 2500);
+      return () => {
+        clearTimeout(initDelayTimer);
+        clearInterval(initRetryTimer);
+      };
+    }
+  }, [pcbStatus.connected, opticalStatus.connected, laserStatus.connected]);
+
+  // PCB Port Serial RX, Log & Disconnect Listener
+  useEffect(() => {
+    const unsubLog = pcbWebSerialService.onLog((msg, status) => {
+      setPrintLogs(prev => [
+        { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg, status: status || 'INFO' },
+        ...prev
+      ]);
+    });
+
+    const unsubStatus = pcbWebSerialService.onStatus((st) => {
+      if (!st.connected && pcbStatusRef.current.connected) {
+        if (pcbWaitTimerRef.current) {
+          clearInterval(pcbWaitTimerRef.current);
+          pcbWaitTimerRef.current = null;
+        }
+        setPcbWaitSeconds(0);
+        setPcbControllerAck(false);
+        setPcbFlowState('DISCONNECTED');
+        setPcbStatus(prev => ({ ...prev, connected: false, port: null, friendlyName: null, source: 'disconnected', checking: false }));
+      }
+    });
+
+    const unsubMsg = pcbWebSerialService.onMessage(async (rawLine) => {
+      const clean = String(rawLine || '').trim();
+      const upper = clean.toUpperCase();
+      const nowStr = new Date().toLocaleTimeString();
+
+      setPrintLogs(prev => [
+        { id: Date.now() + Math.random(), time: nowStr, msg: `[PCB RX] ${clean}`, status: 'INFO' },
+        ...prev
+      ]);
+
+      const state = pcbFlowStateRef.current;
+
+      if (upper === 'STATUS_OK' && state === 'INIT_STATUS') {
+        setPcbFlowState('INIT_PREPARE');
+        setPrintLogs(prev => [
+          { id: Date.now() + Math.random(), time: nowStr, msg: '[PCB INIT] Received "STATUS_OK". Sending "PREPARE_FOR_PRINTING"...', status: 'SUCCESS' },
+          ...prev
+        ]);
+        await pcbWebSerialService.sendCommand('PREPARE_FOR_PRINTING').catch(() => { });
+      } else if ((upper === 'PREPARED_OK' || upper === 'PREPARE_OK') && state === 'INIT_PREPARE') {
+        setPcbFlowState('WAIT_READY');
+        setPrintLogs(prev => [
+          { id: Date.now() + Math.random(), time: nowStr, msg: `[PCB LOOP] Received "${clean}". Waiting for "MACHINE_READY"...`, status: 'SUCCESS' },
+          ...prev
+        ]);
+      } else if ((upper === 'MACHINE_READY' || upper === 'METER_READY') && (state === 'WAIT_READY' || state === 'INIT_PREPARE' || state === 'INIT_STATUS')) {
+        if (pcbWaitTimerRef.current) {
+          clearInterval(pcbWaitTimerRef.current);
+          pcbWaitTimerRef.current = null;
+        }
+        setPcbControllerAck(false);
+        setPcbFlowState('WAIT_10S');
+        setPcbWaitSeconds(10);
+        setPrintLogs(prev => [
+          { id: Date.now() + Math.random(), time: nowStr, msg: `[PCB LOOP] Received "${clean}". Sending "OK" & waiting 10s before enabling Read Meter...`, status: 'INFO' },
+          ...prev
+        ]);
+        await pcbWebSerialService.sendCommand('OK').catch(() => { });
+
+        let remaining = 10;
+        pcbWaitTimerRef.current = setInterval(async () => {
+          if (!pcbStatusRef.current.connected) {
+            clearInterval(pcbWaitTimerRef.current);
+            pcbWaitTimerRef.current = null;
+            return;
+          }
+          remaining -= 1;
+          setPcbWaitSeconds(remaining);
+
+          if (remaining <= 0) {
+            clearInterval(pcbWaitTimerRef.current);
+            pcbWaitTimerRef.current = null;
+            setPcbWaitSeconds(0);
+            setPcbFlowState('READING_METER');
+
+            if (!opticalStatusRef.current.connected) {
+              setPcbFlowState('WAIT_READY');
+              setPrintLogs(prev => [
+                { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB ERROR] Optical Port is disconnected at Read Meter time. Sending "METER_NOT_READING"...', status: 'ERROR' },
+                ...prev
+              ]);
+              await pcbWebSerialService.sendCommand('METER_NOT_READING').catch(() => { });
+              return;
+            }
+
+            setPrintLogs(prev => [
+              { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB LOOP] 10s wait complete. Read Meter enabled — reading meter...', status: 'INFO' },
+              ...prev
+            ]);
+
+            const readRes = await handleReadMeterOpticalRef.current({ silentAlerts: true });
+            if (!pcbStatusRef.current.connected) return;
+
+            if (readRes && readRes.success && readRes.meterData) {
+              const laserStarted = await handleStartLaserPrintRef.current({
+                silentAlerts: true,
+                overrideMeterData: readRes.meterData
+              });
+              if (laserStarted) {
+                setPcbFlowState('PRINTING');
+                setPrintLogs(prev => [
+                  { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB PRINT] Meter read success & Laser armed. Sending "START_PRINT"...', status: 'SUCCESS' },
+                  ...prev
+                ]);
+                await pcbWebSerialService.sendCommand('START_PRINT').catch(() => { });
+              } else {
+                setLastReadMeterData(null);
+                setPcbFlowState('WAIT_READY');
+                await pcbWebSerialService.sendCommand('METER_NOT_READING').catch(() => { });
+              }
+            } else {
+              setLastReadMeterData(null);
+              setCurrentConfig(prev => ({
+                ...prev,
+                recordId: null,
+                serialNo: '',
+                imei: '',
+                deviceNo: '',
+                nicsrno: ''
+              }));
+              setPcbFlowState('WAIT_READY');
+              setPrintLogs(prev => [
+                { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB READ FAILED] Meter not reading / incomplete. Sending "METER_NOT_READING"...', status: 'WARNING' },
+                ...prev
+              ]);
+              await pcbWebSerialService.sendCommand('METER_NOT_READING').catch(() => { });
+            }
+          }
+        }, 1000);
+      } else if (upper === 'OK' && state === 'PRINTING') {
+        setPcbControllerAck(true);
+        setPrintLogs(prev => [
+          { id: Date.now() + Math.random(), time: nowStr, msg: '[PCB PRINT] Printing.... (Controller replied "OK")', status: 'SUCCESS' },
+          ...prev
+        ]);
+      } else if ((upper === 'PRINT_COMPLETED' || upper === 'PRINT_COMPLETEED') && state === 'PRINTING') {
+        setPrintLogs(prev => [
+          { id: Date.now() + Math.random(), time: nowStr, msg: '[PCB PRINT] Received "PRINT_COMPLETED". Sending "ACK", stopping Laser & saving to DB...', status: 'SUCCESS' },
+          ...prev
+        ]);
+        await pcbWebSerialService.sendCommand('ACK').catch(() => { });
+        await handleStopLaserPrintRef.current({ silentAlerts: true });
+        setPcbControllerAck(false);
+        setPcbFlowState('WAIT_READY');
+        setPrintLogs(prev => [
+          { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB LOOP] Laser print saved to DB. Waiting for next "MACHINE_READY"...', status: 'SUCCESS' },
+          ...prev
+        ]);
+      }
+    });
+
+    return () => {
+      unsubLog();
+      unsubStatus();
+      unsubMsg();
+      if (pcbWaitTimerRef.current) {
+        clearInterval(pcbWaitTimerRef.current);
+        pcbWaitTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Open Create Work ID Modal
   const handleOpenCreateModal = () => {
@@ -3438,12 +3816,12 @@ export default function MeterBodyPrintConsole({
         </div>
       </div> */}
 
-      {/* Work ID Switcher Ribbon & Port Connectivity Header Bar (Row: Col 6, Col 3, Col 3) */}
+      {/* Work ID Switcher Ribbon & Port Connectivity Header Bar */}
       <div className="card shadow-2xs border-0 mb-4 bg-white">
         <div className="card-body py-2 px-3">
-          <div className="row align-items-center g-3">
-            {/* Col 6: Active Work ID Info */}
-            <div className="col-xl-6 col-lg-6 col-12">
+          <div className="row align-items-center g-2">
+            {/* Active Work ID Info */}
+            <div className="col-xxl-4 col-12">
               {!activeWorkForm || !activeWorkForm.assigned_operator_id ? (
                 <div className="text-secondary small fst-italic d-flex align-items-center gap-1.5 py-1">
                   <i className="ti ti-info-circle text-warning fs-5"></i>
@@ -3484,16 +3862,19 @@ export default function MeterBodyPrintConsole({
               )}
             </div>
 
-            {/* Col 3: Optical Port Card (Image 1 Style) */}
-            <div className="col-xl-3 col-lg-3 col-md-6 col-12">
+            {/* Ports Group: Optical Port, Laser Port, PCB Port */}
+            <div className="col-xxl-8 col-12">
+              <div className="row g-2">
+                {/* Optical Port Card */}
+                <div className="col-md-4 col-sm-6 col-12">
               <div
-                className="p-2 px-2.5 rounded-3 bg-white shadow-2xs d-flex align-items-center justify-content-between"
-                style={{ gap: '10px' }}
+                className="p-2 rounded-3 bg-white border border-light-subtle shadow-2xs d-flex align-items-center justify-content-between"
+                style={{ gap: '8px' }}
               >
-                <div className="d-flex align-items-center" style={{ gap: '10px', minWidth: 0 }}>
+                <div className="d-flex align-items-center overflow-hidden" style={{ gap: '8px', minWidth: 0, flex: '1 1 0' }}>
                   <div
                     className="rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 bg-light text-secondary border border-secondary-subtle"
-                    style={{ width: '38px', height: '38px' }}
+                    style={{ width: '34px', height: '34px' }}
                   >
                     <i
                       className={`ti ${opticalStatus.checking
@@ -3525,7 +3906,6 @@ export default function MeterBodyPrintConsole({
                             ? 'text-warning-emphasis'
                             : 'text-muted'
                           }`}
-                        style={{ maxWidth: '110px' }}
                         title={
                           opticalStatus.connected
                             ? (opticalStatus.friendlyName || selectedOpticalPort || opticalStatus.port || 'Connected')
@@ -3562,16 +3942,16 @@ export default function MeterBodyPrintConsole({
               </div>
             </div>
 
-            {/* Col 3: Laser Port Card (Image 1 Style) */}
-            <div className="col-xl-3 col-lg-3 col-md-6 col-12">
+                {/* Laser Port Card */}
+                <div className="col-md-4 col-sm-6 col-12">
               <div
-                className="p-2 px-2.5 rounded-3 bg-white shadow-2xs d-flex align-items-center justify-content-between"
-                style={{ gap: '10px' }}
+                className="p-2 rounded-3 bg-white border border-light-subtle shadow-2xs d-flex align-items-center justify-content-between"
+                style={{ gap: '8px' }}
               >
-                <div className="d-flex align-items-center" style={{ gap: '10px', minWidth: 0 }}>
+                <div className="d-flex align-items-center overflow-hidden" style={{ gap: '8px', minWidth: 0, flex: '1 1 0' }}>
                   <div
                     className="rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 bg-light text-secondary border border-secondary-subtle"
-                    style={{ width: '38px', height: '38px' }}
+                    style={{ width: '34px', height: '34px' }}
                   >
                     <i
                       className={`ti ${laserStatus.checking
@@ -3603,7 +3983,6 @@ export default function MeterBodyPrintConsole({
                             ? 'text-warning-emphasis'
                             : 'text-muted'
                           }`}
-                        style={{ maxWidth: '110px' }}
                         title={
                           laserStatus.connected
                             ? (laserStatus.friendlyName || selectedLaserPort || laserStatus.port || 'Connected')
@@ -3637,6 +4016,83 @@ export default function MeterBodyPrintConsole({
                   <i className="ti ti-settings" style={{ fontSize: '13px' }}></i>
                   <span>Settings</span>
                 </button>
+              </div>
+            </div>
+
+                {/* PCB Port Card */}
+                <div className="col-md-4 col-sm-6 col-12">
+                  <div
+                    className="p-2 rounded-3 bg-white border border-light-subtle shadow-2xs d-flex align-items-center justify-content-between"
+                    style={{ gap: '8px' }}
+                  >
+                    <div className="d-flex align-items-center overflow-hidden" style={{ gap: '8px', minWidth: 0, flex: '1 1 0' }}>
+                      <div
+                        className="rounded-2 d-flex align-items-center justify-content-center flex-shrink-0 bg-light text-secondary border border-secondary-subtle"
+                        style={{ width: '34px', height: '34px' }}
+                      >
+                        <i
+                          className={`ti ${pcbStatus.checking
+                            ? 'ti-loader spin text-warning'
+                            : pcbStatus.connected
+                              ? 'ti-cpu text-success'
+                              : 'ti-cpu'
+                            } fs-4`}
+                        ></i>
+                      </div>
+                      <div className="d-flex flex-column justify-content-center" style={{ gap: '2px', minWidth: 0 }}>
+                        <div className="fw-semibold text-dark text-nowrap" style={{ fontSize: '13px', lineHeight: 1.2 }}>
+                          PCB Port
+                        </div>
+                        <div className="d-flex align-items-center small text-nowrap" style={{ gap: '5px', fontSize: '11px' }}>
+                          <span
+                            className={`rounded-circle d-inline-block flex-shrink-0 ${pcbStatus.connected
+                              ? 'bg-success'
+                              : pcbStatus.checking
+                                ? 'bg-warning'
+                                : 'bg-danger'
+                              }`}
+                            style={{ width: '6px', height: '6px' }}
+                          ></span>
+                          <span
+                            className={`fw-medium text-truncate ${pcbStatus.connected
+                              ? 'text-success'
+                              : pcbStatus.checking
+                                ? 'text-warning-emphasis'
+                                : 'text-muted'
+                              }`}
+                            title={
+                              pcbStatus.connected
+                                ? (pcbStatus.friendlyName || selectedPcbPort || pcbStatus.port || 'Connected')
+                                : pcbStatus.checking
+                                  ? 'Connecting...'
+                                  : 'Disconnected'
+                            }
+                          >
+                            {pcbStatus.connected
+                              ? (pcbStatus.friendlyName || selectedPcbPort || pcbStatus.port || 'Connected')
+                              : pcbStatus.checking
+                                ? 'Connecting...'
+                                : 'Disconnected'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-secondary px-2.5 py-1 fw-semibold shadow-xs d-inline-flex align-items-center text-nowrap flex-shrink-0"
+                      style={{ height: '32px', fontSize: '12px', gap: '5px' }}
+                      onClick={() => {
+                        setShowPcbSettings(true);
+                        refreshHardwarePortOptions();
+                      }}
+                      title="Configure PCB Port COM Settings"
+                    >
+                      <i className="ti ti-settings" style={{ fontSize: '13px' }}></i>
+                      <span>Settings</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -4415,7 +4871,11 @@ export default function MeterBodyPrintConsole({
                   <div className="w-100 mt-2 px-3 py-2 rounded-3 bg-danger-subtle border border-danger-subtle d-flex align-items-center justify-content-between flex-wrap gap-2 text-dark">
                     <div className="d-flex align-items-center gap-2">
                       <span className="spinner-grow spinner-grow-sm text-danger" role="status"></span>
-                      <strong className="text-danger small">Laser Communication Active:</strong>
+                      <strong className="text-danger small">
+                        {pcbStatus.connected && pcbFlowState === 'PRINTING' && pcbControllerAck
+                          ? 'Printing....'
+                          : 'Laser Communication Active:'}
+                      </strong>
                       <span className="small text-muted">Listening for Laser Machine requests (9600 8N1) &bull;</span>
                     </div>
                     <div className="d-flex align-items-center gap-2 flex-wrap">
@@ -4713,6 +5173,37 @@ export default function MeterBodyPrintConsole({
         onResetPorts={handleResetLaserPorts}
         config={laserSerialConfig}
         onChangeConfig={(newCfg) => setLaserSerialConfig(newCfg)}
+      />
+
+      {/* Modal Popup: PCB Port COM Settings */}
+      <HardwarePortModal
+        isOpen={showPcbSettings}
+        onClose={() => setShowPcbSettings(false)}
+        title="PCB Port"
+        connected={pcbStatus.connected}
+        checking={pcbStatus.checking}
+        portOptions={pcbPortOptions}
+        selectedPort={selectedPcbPort}
+        onSelectPort={(val) => setSelectedPcbPort(val)}
+        onPairNewPort={async () => {
+          try {
+            const paired = await unifiedHardwarePortManager.pairNewPort('pcb');
+            if (paired) {
+              setSelectedPcbPort(paired.friendlyName);
+              await refreshHardwarePortOptions();
+            }
+          } catch (e) {
+            showErrorAlert('Port Pair Notice', e.message);
+          }
+        }}
+        onConnect={handleDirectConnectPcb}
+        onDisconnect={handleTogglePcbConnection}
+        onResetPorts={handleResetPcbPorts}
+        config={pcbSerialConfig}
+        onChangeConfig={(newCfg) => {
+          setPcbSerialConfig(newCfg);
+          try { localStorage.setItem('zenmeter_pcb_serial_config', JSON.stringify(newCfg)); } catch (_) { }
+        }}
       />
 
       {/* 1st Time Connection Guide Modal for Other Laptops */}

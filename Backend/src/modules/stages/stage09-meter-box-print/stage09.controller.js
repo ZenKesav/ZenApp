@@ -1,5 +1,6 @@
 const os = require('os');
 const Stage09Service = require('./stage09.service');
+const PcbSerialService = require('./hardware/pcb/pcbSerialService');
 const { isRequestFromLocalServer } = require('../../../core/helpers/network.helper');
 
 const Stage09Controller = {
@@ -402,6 +403,79 @@ const Stage09Controller = {
       const { command } = req.body || {};
       const result = Stage09Service.simulateLaserIncomingQuery(command || 'ALL');
       return res.status(200).json({ success: true, ...result });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+  },
+
+  // PCB Port Controller Endpoints
+  async checkPcbStatus(req, res, next) {
+    try {
+      const isLocalhost = isRequestFromLocalServer(req);
+      if (!isLocalhost && req.query.allow_server_port !== 'true') {
+        return res.status(200).json({
+          success: true,
+          isServerMachine: false,
+          connected: false,
+          port: null,
+          friendlyName: null,
+          baudRate: 9600,
+          dataBits: 8,
+          parity: 'none',
+          stopBits: 1,
+          ports: [],
+          message: 'Client workstation. PCB Port should be connected to this computer.'
+        });
+      }
+      const result = await PcbSerialService.getStatus({ isLocalhost });
+      return res.status(200).json({ success: true, isServerMachine: isLocalhost, ...result });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+  },
+
+  async connectPcbPort(req, res, next) {
+    try {
+      const { port, baudRate, dataBits, parity, stopBits } = req.body || {};
+      const result = await PcbSerialService.connect(port, { baudRate, dataBits, parity, stopBits });
+      return res.status(200).json({ success: Boolean(result.success), ...result });
+    } catch (err) {
+      return res.status(200).json({
+        success: false,
+        connected: false,
+        message: 'PCB Port Connection Failed: ' + err.message
+      });
+    }
+  },
+
+  async disconnectPcbPort(req, res, next) {
+    try {
+      const result = await PcbSerialService.disconnect();
+      return res.status(200).json({ success: true, connected: false, ...result });
+    } catch (err) {
+      return res.status(200).json({
+        success: true,
+        connected: false,
+        message: 'PCB Port released: ' + err.message
+      });
+    }
+  },
+
+  async sendPcbCommand(req, res, next) {
+    try {
+      const { command } = req.body || {};
+      const result = await PcbSerialService.sendCommand(command);
+      return res.status(200).json(result);
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+  },
+
+  async getPcbMessages(req, res, next) {
+    try {
+      const messages = PcbSerialService.consumeMessages();
+      const status = await PcbSerialService.getStatus({ isLocalhost: true });
+      return res.status(200).json({ success: true, connected: status.connected, messages });
     } catch (err) {
       return res.status(400).json({ success: false, message: err.message });
     }
