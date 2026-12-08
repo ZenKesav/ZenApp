@@ -144,6 +144,7 @@ export function isFullAccessUser(user) {
   const normRole = (user.role || '').toUpperCase().replace(/\s+/g, '_');
   return (
     normRole.includes('ADMIN') ||
+    normRole.includes('SUPERVISOR') ||
     normRole.includes('QC') ||
     normRole.includes('REPORT') ||
     normRole.includes('VIEWER') ||

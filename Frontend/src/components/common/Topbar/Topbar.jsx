@@ -68,9 +68,9 @@ const Topbar = () => {
       return { label: 'Supervisor', bgStyle: { backgroundColor: '#0284c7', color: '#ffffff' }, icon: 'ti-user-check' };
     }
 
-    // 3. QC Inspector -> "QC Inspector"
+    // 3. QC -> "QC Test"
     if (roleUpper === 'QC' || roleUpper.includes('QC')) {
-      return { label: 'QC Inspector', bgStyle: { backgroundColor: '#16a34a', color: '#ffffff' }, icon: 'ti-shield-check' };
+      return { label: 'QC Test', bgStyle: { backgroundColor: '#16a34a', color: '#ffffff' }, icon: 'ti-shield-check' };
     }
 
     // 4. Report Viewer -> "Report Viewer"

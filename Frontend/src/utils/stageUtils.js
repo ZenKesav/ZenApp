@@ -142,10 +142,14 @@ export function isSupervisorUser(user) {
 export function isFullAccessUser(user) {
   if (!user) return true;
   const normRole = (user.role || '').toUpperCase().replace(/\s+/g, '_');
-  // System administrators, IT Admins, and Super Admins have full access to all factory stages
-  // Supervisors and Operators are scoped to their assigned stages!
+  // Admin, Supervisor, QC, and Report Viewer roles have full access to all factory stages;
+  // Operators are scoped to their assigned stages.
   return (
     normRole.includes('ADMIN') ||
+    normRole.includes('SUPERVISOR') ||
+    normRole.includes('QC') ||
+    normRole.includes('REPORT') ||
+    normRole.includes('VIEWER') ||
     normRole.includes('IT')
   );
 }

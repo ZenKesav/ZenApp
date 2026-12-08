@@ -30,10 +30,16 @@ export default function UserList() {
     const norm = roleName.toUpperCase();
     return (
       norm.includes('ADMIN') ||
+      norm.includes('SUPERVISOR') ||
       norm.includes('QC') ||
       norm.includes('REPORT') ||
       norm.includes('VIEWER')
     );
+  };
+
+  const isOperatorRole = (roleName) => {
+    if (!roleName) return false;
+    return roleName.toUpperCase().includes('OPERATOR');
   };
 
   // Format Date & Time in 12-Hour AM/PM format (e.g. 04-09-2026 03.43 pm)
@@ -93,7 +99,7 @@ export default function UserList() {
   const [gender, setGender] = useState('Male');
   const [password, setPassword] = useState('');
   const [createPasswordTouched, setCreatePasswordTouched] = useState(false);
-  const [role, setRole] = useState('Operator');
+  const [role, setRole] = useState('');
   const [assignedStages, setAssignedStages] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -131,7 +137,7 @@ export default function UserList() {
       editRole !== initialEditRef.current.role ||
       editStatus !== initialEditRef.current.status ||
       (editPassword && editPassword.trim() !== '') ||
-      JSON.stringify([...editAssignedStages].sort()) !== JSON.stringify([...(initialEditRef.current.assignedStages || [])].sort())
+      (isOperatorRole(editRole) && JSON.stringify([...editAssignedStages].sort()) !== JSON.stringify([...(initialEditRef.current.assignedStages || [])].sort()))
     )
   );
 
@@ -189,8 +195,13 @@ export default function UserList() {
       const activeOnly = fetched.filter(r => r.status === true || r.status === 'ACTIVE' || r.status === 'true' || r.status === 1);
       setActiveRoles(activeOnly);
       if (activeOnly.length > 0) {
-        const firstRoleName = activeOnly[0].role_name || activeOnly[0].name;
-        setRole(prev => prev || firstRoleName);
+        setRole(prev => {
+          if (prev) {
+            const matched = activeOnly.find(r => (r.role_name || r.name || '').toLowerCase() === prev.toLowerCase());
+            if (matched) return matched.role_name || matched.name;
+          }
+          return activeOnly[0].role_name || activeOnly[0].name;
+        });
       }
     }).catch(err => {
       console.error('fetchActiveRoles error:', err);
@@ -243,12 +254,15 @@ export default function UserList() {
         }
       }
 
-      // Ensure only active stages can be assigned
+      // Ensure only active stages can be assigned (only for Operator role)
+      const isOperator = isOperatorRole(role);
       const activeStageNums = new Set(activeStages.map(s => Number(s.stage_number || s.id)));
-      const filteredAssignedStages = assignedStages.filter(stgStr => {
-        const m = stgStr.match(/^(\d+)/);
-        return m && activeStageNums.has(Number(m[1]));
-      });
+      const filteredAssignedStages = isOperator
+        ? assignedStages.filter(stgStr => {
+            const m = stgStr.match(/^(\d+)/);
+            return m && activeStageNums.has(Number(m[1]));
+          })
+        : [];
 
       const selectedStageNames = filteredAssignedStages.join(', ');
       const stageNums = filteredAssignedStages.map(s => {
@@ -333,7 +347,11 @@ export default function UserList() {
     setEditEmail(userObj.email || '');
     setEditPhone(userObj.phone || '');
     setEditGender(userObj.gender || 'Male');
-    setEditRole(userObj.role || 'Operator');
+    const matchedRole = activeRoles.find(
+      r => (r.role_name || r.name || '').toLowerCase() === (userObj.role || '').toLowerCase()
+    );
+    const resolvedEditRole = matchedRole ? (matchedRole.role_name || matchedRole.name) : (userObj.role || 'OPERATOR');
+    setEditRole(resolvedEditRole);
 
     const initialStages = extractUserStageStrings(userObj);
     setEditAssignedStages(initialStages);
@@ -346,7 +364,7 @@ export default function UserList() {
       email: (userObj.email || '').trim(),
       phone: (userObj.phone || '').trim(),
       gender: userObj.gender || 'Male',
-      role: userObj.role || 'Operator',
+      role: resolvedEditRole,
       assignedStages: initialStages,
       status: userObj.status || 'ACTIVE'
     };
@@ -384,12 +402,15 @@ export default function UserList() {
         }
       }
 
-      // Ensure only active stages can be assigned
+      // Ensure only active stages can be assigned (only for Operator role)
+      const isOperator = isOperatorRole(editRole);
       const activeStageNums = new Set(activeStages.map(s => Number(s.stage_number || s.id)));
-      const filteredEditStages = editAssignedStages.filter(stgStr => {
-        const m = stgStr.match(/(\d+)/);
-        return m && activeStageNums.has(Number(m[1]));
-      });
+      const filteredEditStages = isOperator
+        ? editAssignedStages.filter(stgStr => {
+            const m = stgStr.match(/(\d+)/);
+            return m && activeStageNums.has(Number(m[1]));
+          })
+        : [];
 
       const selectedStageNames = filteredEditStages.join(', ');
       const stageNums = filteredEditStages.map(s => {
@@ -412,7 +433,7 @@ export default function UserList() {
       };
 
       const prevStages = initialEditRef.current?.assignedStages || [];
-      const stagesChanged = JSON.stringify([...editAssignedStages].sort()) !== JSON.stringify([...prevStages].sort());
+      const stagesChanged = isOperator && JSON.stringify([...editAssignedStages].sort()) !== JSON.stringify([...prevStages].sort());
       if (stagesChanged && selectedStageNames) {
         if (editUser.assigned_by) {
           payload.reassigned_by = adminIdentifier;
@@ -567,6 +588,23 @@ export default function UserList() {
     if (norm.includes('QC')) return 'bg-success-subtle text-success border-success';
     if (norm.includes('REPORT') || norm.includes('VIEWER')) return 'bg-info-subtle text-info-emphasis border-info';
     return 'bg-light text-dark border';
+  };
+
+  const formatRoleOptionLabel = (r, idx) => {
+    const rName = r.role_name || r.name || '';
+    const norm = rName.toUpperCase();
+    const prefix = r.role_id ? `${r.role_id}. ` : `${idx + 1}. `;
+    if (norm.includes('ADMIN')) {
+      return `${prefix}${rName} - Full System Administrator`;
+    }
+    if (norm.includes('OPERATOR')) {
+      return `${prefix}${rName} - Stage wise operator`;
+    }
+    if (norm.includes('SUPERVISOR') || norm.includes('QC') || norm.includes('REPORT') || norm.includes('VIEWER')) {
+      return `${prefix}${rName} - All Stages`;
+    }
+    const rDesc = r.role_description || r.description;
+    return `${prefix}${rName}${rDesc ? ` - ${rDesc}` : ''}`;
   };
 
   const renderAssignedStageCell = (u) => {
@@ -1041,27 +1079,26 @@ export default function UserList() {
               {activeRoles.length > 0 ? (
                 activeRoles.map((r, idx) => {
                   const rName = r.role_name || r.name;
-                  const rDesc = r.role_description || r.description;
                   return (
                     <option key={r.id || rName || idx} value={rName}>
-                      {r.role_id ? `${r.role_id}. ` : `${idx + 1}. `}{rName}{rDesc ? ` - ${rDesc}` : ''}
+                      {formatRoleOptionLabel(r, idx)}
                     </option>
                   );
                 })
               ) : (
                 <>
                   <option value="Admin">1. Admin - Full System Administrator</option>
-                  <option value="Supervisor">2. Supervisor - Production Supervisor & Assignment Manager</option>
-                  <option value="Operator">3. Operator - Stage Test Execution Operator</option>
-                  <option value="QC Tester">4. QC Tester - Quality Control Inspector</option>
-                  <option value="Report Viewer">5. Report Viewer - Read-only Analytics & Reports Viewer</option>
+                  <option value="Supervisor">2. Supervisor - All Stages</option>
+                  <option value="Operator">3. Operator - Stage wise operator</option>
+                  <option value="QC Tester">4. QC Tester - All Stages</option>
+                  <option value="Report Viewer">5. Report Viewer - All Stages</option>
                 </>
               )}
             </select>
           </div>
 
-          {/* Multi-Select Assigned Stages Checkbox Selector (Only rendered for Operator/Supervisor roles) */}
-          {!isFullStageAccessRole(role) && renderStageCheckboxSelector(assignedStages, setAssignedStages)}
+          {/* Multi-Select Assigned Stages Checkbox Selector (Only rendered for Operator role) */}
+          {isOperatorRole(role) && renderStageCheckboxSelector(assignedStages, setAssignedStages)}
 
           <div className="d-flex justify-content-end gap-2 pt-2">
             <button className="btn btn-light" type="button" onClick={() => setIsCreateOpen(false)}>Cancel</button>
@@ -1151,27 +1188,26 @@ export default function UserList() {
               {activeRoles.length > 0 ? (
                 activeRoles.map((r, idx) => {
                   const rName = r.role_name || r.name;
-                  const rDesc = r.role_description || r.description;
                   return (
                     <option key={r.id || rName || idx} value={rName}>
-                      {r.role_id ? `${r.role_id}. ` : `${idx + 1}. `}{rName}{rDesc ? ` - ${rDesc}` : ''}
+                      {formatRoleOptionLabel(r, idx)}
                     </option>
                   );
                 })
               ) : (
                 <>
                   <option value="Admin">1. Admin - Full System Administrator</option>
-                  <option value="Supervisor">2. Supervisor - Production Supervisor & Assignment Manager</option>
-                  <option value="Operator">3. Operator - Stage Test Execution Operator</option>
-                  <option value="QC Tester">4. QC Tester - Quality Control Inspector</option>
-                  <option value="Report Viewer">5. Report Viewer - Read-only Analytics & Reports Viewer</option>
+                  <option value="Supervisor">2. Supervisor - All Stages</option>
+                  <option value="Operator">3. Operator - Stage wise operator</option>
+                  <option value="QC Tester">4. QC Tester - All Stages</option>
+                  <option value="Report Viewer">5. Report Viewer - All Stages</option>
                 </>
               )}
             </select>
           </div>
 
-          {/* Multi-Select Assigned Stages Checkbox Selector (Only rendered for Operator/Supervisor roles) */}
-          {!isFullStageAccessRole(editRole) && renderStageCheckboxSelector(editAssignedStages, setEditAssignedStages)}
+          {/* Multi-Select Assigned Stages Checkbox Selector (Only rendered for Operator role) */}
+          {isOperatorRole(editRole) && renderStageCheckboxSelector(editAssignedStages, setEditAssignedStages)}
 
           <div className="mb-3">
             <label className="form-label fw-semibold text-dark small">Account Status</label>

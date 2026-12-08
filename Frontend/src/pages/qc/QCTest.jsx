@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { qcTestService, stageManagementService, stage09Service, jigService } from '../../services/apiServices';
 import { Modal, SkeletonTable, Pagination, TableFilterBar, TableFilterSelect, TableStatusSelect } from '../../components/CommonComponents';
 import { useAuth } from '../../app/store';
-import { ALL_STAGE_MODULES, formatStageDisplay } from '../../utils/stageUtils';
+import { formatStageDisplay, isStageActive, stripStagePrefix } from '../../utils/stageUtils';
 
 export default function QCTest() {
   const { user } = useAuth();
@@ -27,17 +27,20 @@ export default function QCTest() {
   // Selected Record View Modal state
   const [selectedRecord, setSelectedRecord] = useState(null);
 
-  // Active Assigned Stage Work Order
-  const [activeStageWorkOrder, setActiveStageWorkOrder] = useState(null);
+  // Active stages from Stage Management
+  const [activeStages, setActiveStages] = useState([]);
 
   useEffect(() => {
-    const targetStage = stageFilter || '9';
-    stageManagementService.getActiveForm({ stage_number: targetStage })
+    stageManagementService.getStages()
       .then(res => {
-        setActiveStageWorkOrder(res?.form || res?.data || null);
+        const list = Array.isArray(res) ? res : (res?.stages || res?.data || []);
+        const activeOnly = list
+          .filter(isStageActive)
+          .sort((a, b) => Number(a.stage_number || a.id) - Number(b.stage_number || b.id));
+        setActiveStages(activeOnly);
       })
-      .catch(() => setActiveStageWorkOrder(null));
-  }, [stageFilter]);
+      .catch(() => setActiveStages([]));
+  }, []);
 
   if (!isAdmin && !isQC) {
     return (
@@ -258,11 +261,15 @@ export default function QCTest() {
             title="Filter by Stage"
           >
             <option value="">All Factory Stages</option>
-            {ALL_STAGE_MODULES.map(stg => (
-              <option key={stg.id} value={String(stg.id)}>
-                Stage {stg.id}: {stg.name}
-              </option>
-            ))}
+            {activeStages.map(stg => {
+              const stgNum = Number(stg.stage_number || stg.id);
+              const stgName = stripStagePrefix(stg.stage_name || stg.name) || `Stage ${stgNum}`;
+              return (
+                <option key={stg.id || stgNum} value={String(stgNum)}>
+                  Stage {stgNum}: {stgName}
+                </option>
+              );
+            })}
           </TableFilterSelect>
         }
         rightExtras={
@@ -290,24 +297,6 @@ export default function QCTest() {
           </>
         }
       />
-
-      {/* Active Assigned Stage Work Order Banner */}
-      {activeStageWorkOrder && (
-        <div className="card shadow-2xs border-0 mb-3 bg-white border-start border-success border-3">
-          <div className="card-body p-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
-            <div className="d-flex align-items-center gap-2 flex-wrap">
-              <span className="badge bg-success text-white font-mono px-3 py-1.5 fs-6 shadow-2xs d-inline-flex align-items-center gap-1.5">
-                <i className="ti ti-id-badge"></i>
-                <span>Work ID: <strong>{activeStageWorkOrder.form_id}</strong></span>
-              </span>
-              <span className="text-muted small font-mono">
-                Batch: <strong className="text-dark">{activeStageWorkOrder.batch_no}</strong>
-                {activeStageWorkOrder.month_year && <> &bull; Date: <strong className="text-dark">{activeStageWorkOrder.month_year}</strong></>}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* QC Test Records Table */}
       {initialLoading || loading ? (

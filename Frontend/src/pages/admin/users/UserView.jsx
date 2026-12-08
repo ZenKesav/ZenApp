@@ -22,6 +22,7 @@ export default function UserView() {
     const norm = roleName.toUpperCase();
     return (
       norm.includes('ADMIN') ||
+      norm.includes('SUPERVISOR') ||
       norm.includes('QC') ||
       norm.includes('REPORT') ||
       norm.includes('VIEWER')

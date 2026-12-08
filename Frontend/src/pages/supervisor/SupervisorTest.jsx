@@ -27,18 +27,6 @@ export default function SupervisorTest() {
   // Selected Record View Modal state
   const [selectedRecord, setSelectedRecord] = useState(null);
 
-  // Active Assigned Stage Work Order
-  const [activeStageWorkOrder, setActiveStageWorkOrder] = useState(null);
-
-  useEffect(() => {
-    const targetStage = stageFilter || '9';
-    stageManagementService.getActiveForm({ stage_number: targetStage })
-      .then(res => {
-        setActiveStageWorkOrder(res?.form || res?.data || null);
-      })
-      .catch(() => setActiveStageWorkOrder(null));
-  }, [stageFilter]);
-
   const rawRole = (user?.role || '').toUpperCase().replace(/\s+/g, '_');
   const isSupervisor = rawRole === 'SUPERVISOR' || rawRole.includes('SUPERVISOR');
   const isAdmin = rawRole === 'ADMIN' || rawRole.includes('ADMIN') || rawRole.includes('IT');
@@ -298,24 +286,6 @@ export default function SupervisorTest() {
           </>
         }
       />
-
-      {/* Active Assigned Stage Work Order Banner */}
-      {activeStageWorkOrder && (
-        <div className="card shadow-2xs border-0 mb-3 bg-white border-start border-primary border-3">
-          <div className="card-body p-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
-            <div className="d-flex align-items-center gap-2 flex-wrap">
-              <span className="badge bg-primary text-white font-mono px-3 py-1.5 fs-6 shadow-2xs d-inline-flex align-items-center gap-1.5">
-                <i className="ti ti-id-badge"></i>
-                <span>Work ID: <strong>{activeStageWorkOrder.form_id}</strong></span>
-              </span>
-              <span className="text-muted small font-mono">
-                Batch: <strong className="text-dark">{activeStageWorkOrder.batch_no}</strong>
-                {activeStageWorkOrder.month_year && <> &bull; Date: <strong className="text-dark">{activeStageWorkOrder.month_year}</strong></>}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Supervisor Test Records Table */}
       {initialLoading || loading ? (

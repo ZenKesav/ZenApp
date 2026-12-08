@@ -16,6 +16,18 @@ const getRoleIdByRoleName = (rName) => {
   }
 };
 
+const isFullStageAccessRole = (roleName) => {
+  if (!roleName) return false;
+  const norm = String(roleName).toUpperCase();
+  return (
+    norm.includes('ADMIN') ||
+    norm.includes('SUPERVISOR') ||
+    norm.includes('QC') ||
+    norm.includes('REPORT') ||
+    norm.includes('VIEWER')
+  );
+};
+
 const getDisplayPassword = (u) => {
   if (!u) return '';
   if (u.raw_password && !u.raw_password.startsWith('$2a$') && !u.raw_password.startsWith('$2b$')) {
@@ -162,11 +174,19 @@ const AdminService = {
     const role_id = userData.role_id || getRoleIdByRoleName(role);
 
     const payload = { ...userData };
-    const stageNorm = normalizeAssignedStages(payload);
-    delete payload.assigned_stages;
-    if (stageNorm.stage_id !== undefined) {
-      payload.stage_id = stageNorm.stage_id;
-      payload.assigned_stage = stageNorm.assigned_stage;
+    if (isFullStageAccessRole(role)) {
+      delete payload.assigned_stages;
+      payload.stage_id = null;
+      payload.assigned_stage = null;
+      payload.assigned_by = null;
+      payload.assigned_at = null;
+    } else {
+      const stageNorm = normalizeAssignedStages(payload);
+      delete payload.assigned_stages;
+      if (stageNorm.stage_id !== undefined) {
+        payload.stage_id = stageNorm.stage_id;
+        payload.assigned_stage = stageNorm.assigned_stage;
+      }
     }
 
     const newId = await UserModel.createUser({
@@ -196,7 +216,12 @@ const AdminService = {
       payload.role_id = payload.role_id || getRoleIdByRoleName(payload.role);
     }
 
-    if (payload.assigned_stages !== undefined || payload.assigned_stage !== undefined) {
+    const effectiveRole = payload.role || user.role;
+    if (isFullStageAccessRole(effectiveRole)) {
+      delete payload.assigned_stages;
+      payload.stage_id = null;
+      payload.assigned_stage = null;
+    } else if (payload.assigned_stages !== undefined || payload.assigned_stage !== undefined) {
       const stageNorm = normalizeAssignedStages(payload);
       delete payload.assigned_stages;
       payload.stage_id = stageNorm.stage_id !== undefined ? stageNorm.stage_id : null;
