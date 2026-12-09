@@ -52,6 +52,14 @@ class UnifiedHardwarePortManager {
     return typeof window !== 'undefined' && 'serial' in navigator;
   }
 
+  getStorageKey(role) {
+    if (role === 'laser') return 'zenmeter_laser';
+    if (role === 'pcb') return 'zenmeter_pcb';
+    if (role === 'jig') return 'zenmeter_jig';
+    if (role === 'print') return 'zenmeter_print';
+    return 'zenmeter_optical';
+  }
+
   /**
    * Check if this browser is running on the Server Host PC (System 1)
    */
@@ -493,9 +501,7 @@ class UnifiedHardwarePortManager {
         portType: portType || 'Optical Port'
       });
 
-      const storageKey = role === 'laser'
-        ? 'zenmeter_laser'
-        : (role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical'));
+      const storageKey = this.getStorageKey(role);
       try {
         localStorage.setItem(`${storageKey}_was_connected`, 'true');
         localStorage.setItem(`${storageKey}_last_port`, cleanPortName);
@@ -636,6 +642,14 @@ class UnifiedHardwarePortManager {
         localStorage.removeItem('zenmeter_laser_port_stage4');
         localStorage.removeItem('zenmeter_laser_last_port');
       } catch (_) { }
+    } else if (role === 'pcb') {
+      await pcbWebSerialService.disconnect();
+      if (portName) hardwarePortLockService.releaseLock(portName, stageId);
+      try {
+        localStorage.setItem('zenmeter_pcb_was_connected', 'false');
+        localStorage.setItem('zenmeter_pcb_manual_disconnect', 'true');
+        localStorage.removeItem('zenmeter_pcb_last_port');
+      } catch (_) { }
     } else {
       await webSerialService.disconnect();
 
@@ -676,9 +690,7 @@ class UnifiedHardwarePortManager {
       await this.disconnectPort({ role, portName, stageId });
     } catch (_) { }
 
-    const storageKey = role === 'laser'
-      ? 'zenmeter_laser'
-      : (role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical'));
+    const storageKey = this.getStorageKey(role);
 
     try {
       localStorage.removeItem(`${storageKey}_was_connected`);
@@ -761,9 +773,19 @@ class UnifiedHardwarePortManager {
     config = {},
     operatorId = 'OPERATOR'
   }) {
-    const storageKey = role === 'laser'
-      ? 'zenmeter_laser'
-      : (role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical'));
+    const storageKey = this.getStorageKey(role);
+
+    if (role === 'pcb' && pcbWebSerialService.connected) {
+      const stillActive = pcbWebSerialService.source !== 'client_webserial' || await pcbWebSerialService.checkPortStillConnected();
+      if (stillActive) {
+        return {
+          success: true,
+          portName: pcbWebSerialService.portName,
+          source: pcbWebSerialService.source,
+          reused: true
+        };
+      }
+    }
 
     let wasConnected = false;
     let manualDisconnect = false;
@@ -879,6 +901,13 @@ class UnifiedHardwarePortManager {
           localStorage.setItem('zenmeter_laser_was_connected', 'false');
           localStorage.removeItem('zenmeter_laser_last_port');
         } catch (_) { }
+      } else if (msg.role === 'pcb') {
+        await pcbWebSerialService.disconnect(true);
+        if (pName) hardwarePortLockService.releaseLock(pName);
+        try {
+          localStorage.setItem('zenmeter_pcb_was_connected', 'false');
+          localStorage.removeItem('zenmeter_pcb_last_port');
+        } catch (_) { }
       } else if (msg.role === 'optical' || msg.role === 'jig' || msg.role === 'print') {
         await webSerialService.disconnect(true);
         if (pName) hardwarePortLockService.releaseLock(pName);
@@ -902,6 +931,15 @@ class UnifiedHardwarePortManager {
             const pName = laserWebSerialService.portName;
             await this.disconnectPort({ role: 'laser', portName: pName });
             if (callback) callback('laser', pName);
+          }
+        }
+
+        // Check PCB service
+        if (targetRole === 'all' || targetRole === 'pcb') {
+          if (pcbWebSerialService.port && (pcbWebSerialService.port === port || !await pcbWebSerialService.checkPortStillConnected?.())) {
+            const pName = pcbWebSerialService.portName;
+            await this.disconnectPort({ role: 'pcb', portName: pName });
+            if (callback) callback('pcb', pName);
           }
         }
 

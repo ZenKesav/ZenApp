@@ -11,6 +11,7 @@ const Sidebar = () => {
   const location = useLocation();
   const { isCollapsed, isMobileOpen, closeMobileSidebar, user, logout, hasPermission, selectedStageId, setSelectedStageId } = useAuth();
   const [dbStages, setDbStages] = useState(null);
+  const [isStageMenuOpen, setIsStageMenuOpen] = useState(false);
 
   useEffect(() => {
     stageManagementService.getStages().then(res => {
@@ -219,19 +220,51 @@ const Sidebar = () => {
         {visibleStageModules.length > 0 && !isReportViewer && !isAdmin && (
           <>
             <li className="sidebar-section-header">
-              <span className="nav-text">Assigned Stage Modules</span>
+              <span className="nav-text">Stage Modules</span>
             </li>
-            {visibleStageModules.map((stg) => (
+            <li>
+              <button
+                type="button"
+                className={`nav-link border-0 text-start ${location.pathname.startsWith('/stages/') ? 'active' : ''}`}
+                style={{
+                  width: !isCollapsed || isMobileOpen ? 'calc(100% - 20px)' : 'calc(100% - 16px)',
+                  backgroundColor: location.pathname.startsWith('/stages/') ? 'var(--primary-light)' : 'transparent'
+                }}
+                onClick={() => setIsStageMenuOpen((prev) => !prev)}
+                aria-expanded={isStageMenuOpen}
+                title="Stage Modules"
+              >
+                <i className="ti ti-layers-intersect"></i>
+                <span className="nav-text flex-grow-1">Stages</span>
+                <i
+                  className={`ti ${isStageMenuOpen ? 'ti-chevron-up' : 'ti-chevron-down'} nav-text ms-auto me-0`}
+                  style={{ fontSize: '0.95rem' }}
+                ></i>
+              </button>
+            </li>
+            {isStageMenuOpen && visibleStageModules.map((stg) => (
               <li key={stg.id}>
                 <NavLink
                   to={`/stages/${stg.id}`}
                   end
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                  onClick={handleLinkClick}
-                  title={`${stg.badge || `${stg.id}-Stage`}: ${stg.name}`}
+                  style={!isCollapsed || isMobileOpen ? {
+                    fontSize: '0.78rem',
+                    lineHeight: 1.25,
+                    whiteSpace: 'normal',
+                    padding: '0.45rem 0.65rem 0.45rem 1.35rem'
+                  } : undefined}
+                  onClick={() => {
+                    setIsStageMenuOpen(false);
+                    handleLinkClick();
+                  }}
+                  title={`S${stg.id}: ${stg.name}`}
                 >
-                  <i className={`ti ${stg.icon || 'ti-tools'}`}></i>
-                  <span className="nav-text">{stg.shortName || stg.name}</span>
+                  <i
+                    className={`ti ${stg.icon || 'ti-tools'}`}
+                    style={!isCollapsed || isMobileOpen ? { fontSize: '1.05rem', marginRight: '0.5rem' } : undefined}
+                  ></i>
+                  <span className="nav-text">{`S${stg.id}: ${stg.shortName || stg.name}`}</span>
                 </NavLink>
               </li>
             ))}

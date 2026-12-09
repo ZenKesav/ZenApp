@@ -58,6 +58,7 @@ export default function SupervisorTest() {
     try {
       const [supRes, stg9Res, jigRes] = await Promise.all([
         supervisorTestService.getTests({
+          role_type: 'SUPERVISOR',
           stage_id: stageFilter,
           assigned_stages: !stageFilter ? assignedStagesStr : undefined,
           status: statusFilter,
@@ -134,7 +135,14 @@ export default function SupervisorTest() {
           };
         });
 
-      const combined = [...stg9List, ...jigList, ...normalizedSup].sort((a, b) => {
+      const isSupervisorRoleRecord = (rec) => {
+        const recRole = String(rec.user_role || rec.operator_role || rec.supervisor_role || '').toUpperCase();
+        return !recRole || recRole.includes('SUPERVISOR');
+      };
+
+      const combined = [...stg9List, ...jigList, ...normalizedSup]
+        .filter(isSupervisorRoleRecord)
+        .sort((a, b) => {
         const tA = a.created_at ? new Date(a.created_at).getTime() : 0;
         const tB = b.created_at ? new Date(b.created_at).getTime() : 0;
         return tB - tA;

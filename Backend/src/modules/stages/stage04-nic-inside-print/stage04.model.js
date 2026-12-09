@@ -339,6 +339,24 @@ const Stage04Model = {
           pIndex++;
         }
 
+        if (filters.role_type) {
+          const roleFilter = String(filters.role_type).toUpperCase();
+          if (roleFilter === 'OPERATOR') {
+            whereClauses.push(`(
+              UPPER(COALESCE(u.role, 'OPERATOR')) NOT LIKE '%SUPERVISOR%' AND
+              UPPER(COALESCE(u.role, 'OPERATOR')) NOT LIKE '%QC%' AND
+              UPPER(COALESCE(u.role, 'OPERATOR')) NOT LIKE '%QUALITY%'
+            )`);
+          } else if (roleFilter === 'SUPERVISOR') {
+            whereClauses.push(`UPPER(COALESCE(u.role, '')) LIKE '%SUPERVISOR%'`);
+          } else if (roleFilter === 'QC') {
+            whereClauses.push(`(
+              UPPER(COALESCE(u.role, '')) LIKE '%QC%' OR
+              UPPER(COALESCE(u.role, '')) LIKE '%QUALITY%'
+            )`);
+          }
+        }
+
         if (filters.status) {
           const st = String(filters.status).toUpperCase();
           if (st === 'PASS') {

@@ -431,6 +431,13 @@ export default function Stage10Page() {
                     <strong className="me-1">Completed:</strong>
                     <span className="text-success fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{completedCount}</span>
                   </span>
+                  <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
+                  <span>
+                    <strong className="me-1">Remaining:</strong>
+                    <span className="fw-bold" style={{ color: '#ea580c', fontWeight: 800, fontSize: '1.15em' }}>
+                      {Math.max(0, Number(activeWorkForm.target_quantity || 500) - Number(completedCount || 0))}
+                    </span>
+                  </span>
                 </div>
               )}
             </div>

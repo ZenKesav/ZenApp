@@ -8,7 +8,8 @@ const SupervisorController = {
         stage_id: req.query.stage_id,
         assigned_stages: req.query.assigned_stages,
         status: req.query.status,
-        search: req.query.search
+        search: req.query.search,
+        role_type: req.query.role_type
       };
       const tests = await SupervisorService.getSupervisorTests(filters);
       res.json({

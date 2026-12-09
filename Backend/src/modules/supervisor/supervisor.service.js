@@ -4,7 +4,7 @@ const { query } = db;
 const SupervisorService = {
 
   async getSupervisorTests(filters = {}) {
-    const { supervisor_id, stage_id, assigned_stages, status, search } = filters;
+    const { supervisor_id, stage_id, assigned_stages, status, search, role_type } = filters;
     let client = null;
 
     if (db.pool) {
@@ -18,75 +18,81 @@ const SupervisorService = {
         await client.query(`ALTER TABLE supervisor_tests ADD COLUMN IF NOT EXISTS test_data TEXT DEFAULT NULL;`);
         await client.query(`DELETE FROM supervisor_tests WHERE supervisor_name IN ('John Admin', 'Sarah Supervisor') OR meter_no IN ('MTR000001','MTR000002','MTR000003','MTR000004','MTR000005','MTR000006','MTR000007');`);
 
-        let sql = `SELECT * FROM supervisor_tests WHERE 1=1`;
+        let sql = `SELECT st.*, u.role AS supervisor_role FROM supervisor_tests st LEFT JOIN users u ON (LOWER(st.supervisor_id) = LOWER(u.employee_id) OR LOWER(st.supervisor_id) = LOWER(u.user_name) OR LOWER(st.supervisor_id) = LOWER(CAST(u.id AS TEXT))) WHERE 1=1`;
         const params = [];
         let pIdx = 1;
 
         if (supervisor_id && supervisor_id !== 'ALL') {
-          sql += ` AND supervisor_id = $${pIdx++}`;
+          sql += ` AND st.supervisor_id = $${pIdx++}`;
           params.push(String(supervisor_id));
         }
 
+        if (role_type && String(role_type).toUpperCase() === 'SUPERVISOR') {
+          sql += ` AND (UPPER(COALESCE(u.role, '')) LIKE '%SUPERVISOR%' OR UPPER(COALESCE(st.supervisor_id, '')) = 'SUPERVISOR')`;
+        }
         if (stage_id && stage_id !== 'ALL' && stage_id !== '') {
-          sql += ` AND stage_id = $${pIdx++}`;
+          sql += ` AND st.stage_id = $${pIdx++}`;
           params.push(parseInt(stage_id, 10));
         } else if (assigned_stages && typeof assigned_stages === 'string' && assigned_stages.trim() !== '') {
           const stageArr = assigned_stages.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
           if (stageArr.length > 0) {
-            sql += ` AND stage_id = ANY($${pIdx++}::int[])`;
+            sql += ` AND st.stage_id = ANY($${pIdx++}::int[])`;
             params.push(stageArr);
           }
         }
 
         if (status && status !== 'ALL' && status !== '') {
-          sql += ` AND status = $${pIdx++}`;
+          sql += ` AND st.status = $${pIdx++}`;
           params.push(String(status));
         }
 
         if (search && search.trim() !== '') {
           const s = `%${search.trim().toLowerCase()}%`;
-          sql += ` AND (LOWER(meter_no) LIKE $${pIdx} OR LOWER(serial_no) LIKE $${pIdx} OR LOWER(supervisor_name) LIKE $${pIdx} OR LOWER(supervisor_id) LIKE $${pIdx})`;
+          sql += ` AND (LOWER(st.meter_no) LIKE $${pIdx} OR LOWER(st.serial_no) LIKE $${pIdx} OR LOWER(st.supervisor_name) LIKE $${pIdx} OR LOWER(st.supervisor_id) LIKE $${pIdx})`;
           params.push(s);
           pIdx++;
         }
 
-        sql += ` ORDER BY id DESC`;
+        sql += ` ORDER BY st.id DESC`;
 
         const res = await client.query(sql, params);
         return res.rows || [];
       } else {
-        let sql = `SELECT * FROM supervisor_tests WHERE 1=1`;
+        let sql = `SELECT st.*, u.role AS supervisor_role FROM supervisor_tests st LEFT JOIN users u ON (LOWER(st.supervisor_id) = LOWER(u.employee_id) OR LOWER(st.supervisor_id) = LOWER(u.user_name) OR LOWER(st.supervisor_id) = LOWER(CAST(u.id AS TEXT))) WHERE 1=1`;
         const params = [];
 
         if (supervisor_id && supervisor_id !== 'ALL') {
-          sql += ` AND supervisor_id = ?`;
+          sql += ` AND st.supervisor_id = ?`;
           params.push(String(supervisor_id));
         }
 
+        if (role_type && String(role_type).toUpperCase() === 'SUPERVISOR') {
+          sql += ` AND (UPPER(COALESCE(u.role, '')) LIKE '%SUPERVISOR%' OR UPPER(COALESCE(st.supervisor_id, '')) = 'SUPERVISOR')`;
+        }
         if (stage_id && stage_id !== 'ALL' && stage_id !== '') {
-          sql += ` AND stage_id = ?`;
+          sql += ` AND st.stage_id = ?`;
           params.push(parseInt(stage_id, 10));
         } else if (assigned_stages && typeof assigned_stages === 'string' && assigned_stages.trim() !== '') {
           const stageArr = assigned_stages.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
           if (stageArr.length > 0) {
             const placeholders = stageArr.map(() => '?').join(',');
-            sql += ` AND stage_id IN (${placeholders})`;
+            sql += ` AND st.stage_id IN (${placeholders})`;
             params.push(...stageArr);
           }
         }
 
         if (status && status !== 'ALL' && status !== '') {
-          sql += ` AND status = ?`;
+          sql += ` AND st.status = ?`;
           params.push(String(status));
         }
 
         if (search && search.trim() !== '') {
           const s = `%${search.trim().toLowerCase()}%`;
-          sql += ` AND (LOWER(meter_no) LIKE ? OR LOWER(serial_no) LIKE ? OR LOWER(supervisor_name) LIKE ? OR LOWER(supervisor_id) LIKE ?)`;
+          sql += ` AND (LOWER(st.meter_no) LIKE ? OR LOWER(st.serial_no) LIKE ? OR LOWER(st.supervisor_name) LIKE ? OR LOWER(st.supervisor_id) LIKE ?)`;
           params.push(s, s, s, s);
         }
 
-        sql += ` ORDER BY id DESC`;
+        sql += ` ORDER BY st.id DESC`;
 
         const res = await query.all(sql, params);
         return res || [];

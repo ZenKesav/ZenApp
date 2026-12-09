@@ -2331,6 +2331,13 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                     <span className="text-nowrap">
                       <strong>Completed:</strong> <span className="text-success fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.completed_quantity || 0}</span>
                     </span>
+                    <span className="text-muted">|</span>
+                    <span className="text-nowrap">
+                      <strong>Remaining:</strong>{' '}
+                      <span className="fw-bold" style={{ color: '#ea580c', fontWeight: 800, fontSize: '1.15em' }}>
+                        {Math.max(0, Number(activeWorkForm.target_quantity || 0) - Number(activeWorkForm.completed_quantity || 0))}
+                      </span>
+                    </span>
                   </div>
 
                   {operatorWorkForms && operatorWorkForms.length > 1 && (

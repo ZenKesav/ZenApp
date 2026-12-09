@@ -32,6 +32,57 @@ class PcbWebSerialService {
     return typeof window !== 'undefined' && 'serial' in navigator;
   }
 
+  async checkPortStillConnected() {
+    if (!this.port) return false;
+    if (!this.hasNativeSerial()) return false;
+    if (this.port.connected === false) return false;
+    try {
+      const ports = await navigator.serial.getPorts();
+      return ports.some(p => p === this.port && p.connected !== false);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  setupDeviceListeners(onConnect, onDisconnect) {
+    if (!this.hasNativeSerial()) return () => { };
+    const handleConnect = (e) => {
+      const port = e.port || e.target;
+      if (onConnect) onConnect(port);
+    };
+    const handleDisconnect = async (e) => {
+      const port = e.port || e.target;
+      if (!this.port) return;
+
+      let isOurPort = Boolean(this.port === port);
+      if (!isOurPort) {
+        try {
+          const ports = await navigator.serial.getPorts();
+          if (!ports.some(p => p === this.port && p.connected !== false)) {
+            isOurPort = true;
+          }
+        } catch (_) { }
+      }
+
+      if (isOurPort) {
+        await this.disconnect();
+        if (onDisconnect) onDisconnect(port);
+      }
+    };
+
+    try {
+      navigator.serial.addEventListener('connect', handleConnect);
+      navigator.serial.addEventListener('disconnect', handleDisconnect);
+    } catch (_) { }
+
+    return () => {
+      try {
+        navigator.serial.removeEventListener('connect', handleConnect);
+        navigator.serial.removeEventListener('disconnect', handleDisconnect);
+      } catch (_) { }
+    };
+  }
+
   onMessage(cb) {
     this.messageListeners.add(cb);
     return () => this.messageListeners.delete(cb);
