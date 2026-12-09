@@ -1,4 +1,5 @@
 const { StageEngineService } = require('../../../core/services/stageEngine.service');
+const { query } = require('../../../core/database/connection');
 
 const Stage06Service = {
 
@@ -25,7 +26,22 @@ const Stage06Service = {
       throw new Error('meter_no is required');
     }
     const status = data.status === 'PASSED' || data.status === 'PASS' ? 'PASS' : (data.status || 'PASS');
-    return await StageEngineService.runStage(meterNo, 6, operatorId, stationId, status);
+    const result = await StageEngineService.runStage(meterNo, 6, operatorId, stationId, status);
+
+    if (data.parameters && typeof data.parameters === 'object' && result?.sessionId) {
+      const mergedMeasurements = {
+        ...(result.measurements || {}),
+        ...data.parameters,
+        status
+      };
+      await query.run(
+        `UPDATE stage_results SET measurements = ? WHERE test_session_id = ? AND stage_id = 6`,
+        [JSON.stringify(mergedMeasurements), result.sessionId]
+      );
+      result.measurements = mergedMeasurements;
+    }
+
+    return result;
   },
 
   async startCalibration(data = {}, operatorId, stationId = 'STATION-06') {
