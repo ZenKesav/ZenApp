@@ -34,6 +34,9 @@ export function formatPortDisplayName(rawName) {
   const comMatch = clean.match(/COM\d+/i);
   if (!comMatch) return clean;
   const com = comMatch[0].toUpperCase();
+  if (/\(COM\d+\)/i.test(clean)) {
+    return clean;
+  }
   if (clean.toLowerCase().includes('communication') || com === 'COM1') {
     return `Communications Port (${com})`;
   }
@@ -52,12 +55,13 @@ class UnifiedHardwarePortManager {
     return typeof window !== 'undefined' && 'serial' in navigator;
   }
 
-  getStorageKey(role) {
-    if (role === 'laser') return 'zenmeter_laser';
-    if (role === 'pcb') return 'zenmeter_pcb';
+  getStorageKey(role, stageId = null) {
+    const isStage9 = Number(stageId) === 9;
+    if (role === 'laser') return isStage9 ? 'stage9_laser' : 'zenmeter_laser';
+    if (role === 'pcb') return isStage9 ? 'stage9_pcb' : 'zenmeter_pcb';
     if (role === 'jig') return 'zenmeter_jig';
     if (role === 'print') return 'zenmeter_print';
-    return 'zenmeter_optical';
+    return isStage9 ? 'stage9_optical' : 'zenmeter_optical';
   }
 
   /**
@@ -248,10 +252,6 @@ class UnifiedHardwarePortManager {
       webSerialPorts.forEach((p, idx) => {
         if (p.connected === false) return;
         const info = p.getInfo?.() || {};
-        // If device has no vendor/product ID, it is not an active USB serial device
-        if (!info.usbVendorId && !info.usbProductId) {
-          return;
-        }
 
         let friendly = role === 'laser'
           ? laserWebSerialService.formatDeviceName(info, idx)
@@ -259,7 +259,7 @@ class UnifiedHardwarePortManager {
 
         let cleanName = formatPortDisplayName(friendly);
         if (!cleanName || cleanName.toLowerCase() === 'usb serial port') {
-          cleanName = friendly || `USB Serial Port (Port #${idx + 1})`;
+          cleanName = friendly || `Communications Port (Port #${idx + 1})`;
         }
 
         const comKey = extractComKey(cleanName) || `PORT_${idx}`;
@@ -275,7 +275,10 @@ class UnifiedHardwarePortManager {
 
         const lock = hardwarePortLockService.checkLock(cleanName, stageId);
         const itemMatchKey = extractComKey(cleanName) || extractPortIdentifier(cleanName);
-        const isOtherRoleTaken = Boolean(otherKey && itemMatchKey && otherKey === itemMatchKey);
+        const isOtherRoleTaken = Boolean(
+          (otherKey && itemMatchKey && otherKey === itemMatchKey) ||
+          (otherConnectedPort && cleanName === otherConnectedPort)
+        );
         const isTaken = lock.isLocked || isOtherRoleTaken;
         const takenMsg = lock.isLocked ? ` (${lock.message})` : (isOtherRoleTaken ? ' (In use)' : '');
 
@@ -314,6 +317,14 @@ class UnifiedHardwarePortManager {
     return list;
   }
 
+  isPortUsedByOtherRole(portObj, role) {
+    if (!portObj) return false;
+    if (role !== 'optical' && role !== 'jig' && role !== 'print' && webSerialService.port === portObj) return true;
+    if (role !== 'laser' && laserWebSerialService.port === portObj) return true;
+    if (role !== 'pcb' && pcbWebSerialService.port === portObj) return true;
+    return false;
+  }
+
   /**
    * Connect to a COM port
    * Works for both:
@@ -327,7 +338,8 @@ class UnifiedHardwarePortManager {
     stageName,
     portType = 'Hardware Port',
     config = {},
-    operatorId = 'OPERATOR'
+    operatorId = 'OPERATOR',
+    autoRestore = false
   }) {
     if (!portName) {
       throw new Error('Please select a COM port from the dropdown.');
@@ -357,11 +369,12 @@ class UnifiedHardwarePortManager {
           portType: portType || 'Laser Port'
         });
 
+        const storageKey = this.getStorageKey('laser', stageId);
         try {
-          localStorage.setItem('zenmeter_laser_was_connected', 'true');
-          localStorage.setItem('zenmeter_laser_last_port', displayLabel);
-          localStorage.setItem('zenmeter_laser_source', 'local_agent');
-          localStorage.setItem('zenmeter_laser_manual_disconnect', 'false');
+          localStorage.setItem(`${storageKey}_was_connected`, 'true');
+          localStorage.setItem(`${storageKey}_last_port`, displayLabel);
+          localStorage.setItem(`${storageKey}_source`, 'local_agent');
+          localStorage.setItem(`${storageKey}_manual_disconnect`, 'false');
         } catch (_) { }
 
         return {
@@ -378,11 +391,12 @@ class UnifiedHardwarePortManager {
           portType: portType || 'PCB Port'
         });
 
+        const storageKey = this.getStorageKey('pcb', stageId);
         try {
-          localStorage.setItem('zenmeter_pcb_was_connected', 'true');
-          localStorage.setItem('zenmeter_pcb_last_port', displayLabel);
-          localStorage.setItem('zenmeter_pcb_source', 'local_agent');
-          localStorage.setItem('zenmeter_pcb_manual_disconnect', 'false');
+          localStorage.setItem(`${storageKey}_was_connected`, 'true');
+          localStorage.setItem(`${storageKey}_last_port`, displayLabel);
+          localStorage.setItem(`${storageKey}_source`, 'local_agent');
+          localStorage.setItem(`${storageKey}_manual_disconnect`, 'false');
         } catch (_) { }
 
         return {
@@ -399,7 +413,7 @@ class UnifiedHardwarePortManager {
           portType: portType || 'Optical Port'
         });
 
-        const storageKey = role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical');
+        const storageKey = this.getStorageKey(role, stageId);
         try {
           localStorage.setItem(`${storageKey}_was_connected`, 'true');
           localStorage.setItem(`${storageKey}_last_port`, displayLabel);
@@ -420,30 +434,73 @@ class UnifiedHardwarePortManager {
     // 1. Try to find a matching paired WebSerial port on THIS machine
     let portObj = null;
     let portObjIndex = 0;
+    const storageKeyForMeta = this.getStorageKey(role, stageId);
+    let savedMeta = null;
+    try {
+      const rawMeta = localStorage.getItem(`${storageKeyForMeta}_port_meta`);
+      if (rawMeta) savedMeta = JSON.parse(rawMeta);
+    } catch (_) { }
+
     if (this.isSupported()) {
       try {
         const rawPorts = await navigator.serial.getPorts();
         const ports = (rawPorts || []).filter(p => p && p.connected !== false);
         if (ports && ports.length > 0) {
           const foundIdx = ports.findIndex((p, idx) => {
+            if (this.isPortUsedByOtherRole(p, role)) return false;
             const info = p.getInfo?.() || {};
             const name = role === 'laser'
               ? laserWebSerialService.formatDeviceName(info, idx)
               : webSerialService.formatDeviceName(info, idx);
-            if (name === cleanPortName) return true;
+            if (name === cleanPortName || name === portName) return true;
             if (comKey && extractComKey(name) === comKey) return true;
-            if (ports.length === 1 && comKey && comKey !== 'COM1') return true;
+            if (ports.length === 1 && !isServer) return true;
             return false;
           });
           if (foundIdx >= 0) {
             portObj = ports[foundIdx];
             portObjIndex = foundIdx;
+          } else {
+            const portNumMatch = String(cleanPortName).match(/Port\s*#(\d+)/i);
+            if (portNumMatch) {
+              const targetIdx = Number(portNumMatch[1]) - 1;
+              if (targetIdx >= 0 && targetIdx < ports.length && !this.isPortUsedByOtherRole(ports[targetIdx], role)) {
+                portObj = ports[targetIdx];
+                portObjIndex = targetIdx;
+              }
+            }
           }
 
-          // On System 2 (remote client): if exactly 1 paired port exists, use it!
-          if (!portObj && !isServer && ports.length === 1) {
-            portObj = ports[0];
-            portObjIndex = 0;
+          // Fallback: match by saved (vid, pid, portIndex) metadata across F5 reloads
+          if (!portObj && savedMeta) {
+            const byExactMeta = ports[savedMeta.portIndex];
+            if (byExactMeta && !this.isPortUsedByOtherRole(byExactMeta, role)) {
+              const bInfo = byExactMeta.getInfo?.() || {};
+              if ((bInfo.usbVendorId || 0) === (savedMeta.vid || 0) && (bInfo.usbProductId || 0) === (savedMeta.pid || 0)) {
+                portObj = byExactMeta;
+                portObjIndex = savedMeta.portIndex;
+              }
+            }
+            if (!portObj) {
+              const byVidPidIdx = ports.findIndex((p) => {
+                if (this.isPortUsedByOtherRole(p, role)) return false;
+                const bInfo = p.getInfo?.() || {};
+                return (bInfo.usbVendorId || 0) === (savedMeta.vid || 0) && (bInfo.usbProductId || 0) === (savedMeta.pid || 0);
+              });
+              if (byVidPidIdx >= 0) {
+                portObj = ports[byVidPidIdx];
+                portObjIndex = byVidPidIdx;
+              }
+            }
+          }
+
+          // On System 2 (remote client): if exactly 1 unused paired port exists, use it!
+          if (!portObj && !isServer) {
+            const unused = ports.filter(p => !this.isPortUsedByOtherRole(p, role));
+            if (unused.length === 1) {
+              portObj = unused[0];
+              portObjIndex = ports.indexOf(unused[0]);
+            }
           }
         }
       } catch (_) { }
@@ -501,7 +558,7 @@ class UnifiedHardwarePortManager {
         portType: portType || 'Optical Port'
       });
 
-      const storageKey = this.getStorageKey(role);
+      const storageKey = this.getStorageKey(role, stageId);
       try {
         localStorage.setItem(`${storageKey}_was_connected`, 'true');
         localStorage.setItem(`${storageKey}_last_port`, cleanPortName);
@@ -518,6 +575,10 @@ class UnifiedHardwarePortManager {
     }
 
     // 3. Connect via WebSerial (System 2 or WebSerial on System 1)
+    if (!portObj && autoRestore) {
+      throw new Error(`Paired WebSerial port for ${cleanPortName} is not available for auto-restore.`);
+    }
+
     let result = null;
 
     if (role === 'laser') {
@@ -526,7 +587,8 @@ class UnifiedHardwarePortManager {
         stageId,
         stageName: stageName || `Stage ${stageId}`,
         portType: portType || 'Laser Port',
-        comPortLabel: cleanPortName
+        comPortLabel: cleanPortName,
+        portIndex: portObjIndex
       };
       if (portObj) {
         if (comKey) laserWebSerialService.saveDeviceRegistryName(portObj.getInfo?.() || {}, portObjIndex, cleanPortName);
@@ -541,11 +603,19 @@ class UnifiedHardwarePortManager {
         portType: portType || 'Laser Port'
       });
 
+      const storageKey = this.getStorageKey('laser', stageId);
       try {
-        localStorage.setItem(`zenmeter_laser_was_connected`, 'true');
-        localStorage.setItem(`zenmeter_laser_last_port`, cleanPortName);
-        localStorage.setItem(`zenmeter_laser_source`, 'client_webserial');
-        localStorage.setItem(`zenmeter_laser_manual_disconnect`, 'false');
+        const activePort = laserWebSerialService.port;
+        const pInfo = activePort?.getInfo?.() || {};
+        localStorage.setItem(`${storageKey}_was_connected`, 'true');
+        localStorage.setItem(`${storageKey}_last_port`, cleanPortName);
+        localStorage.setItem(`${storageKey}_source`, 'client_webserial');
+        localStorage.setItem(`${storageKey}_manual_disconnect`, 'false');
+        localStorage.setItem(`${storageKey}_port_meta`, JSON.stringify({
+          vid: pInfo.usbVendorId || 0,
+          pid: pInfo.usbProductId || 0,
+          portIndex: portObjIndex
+        }));
       } catch (_) { }
 
       return {
@@ -564,11 +634,19 @@ class UnifiedHardwarePortManager {
       };
       result = await pcbWebSerialService.connectWebSerial(portObj, cleanPortName, pcbConfig);
 
+      const storageKey = this.getStorageKey('pcb', stageId);
       try {
-        localStorage.setItem('zenmeter_pcb_was_connected', 'true');
-        localStorage.setItem('zenmeter_pcb_last_port', cleanPortName);
-        localStorage.setItem('zenmeter_pcb_source', 'client_webserial');
-        localStorage.setItem('zenmeter_pcb_manual_disconnect', 'false');
+        const activePort = pcbWebSerialService.port;
+        const pInfo = activePort?.getInfo?.() || {};
+        localStorage.setItem(`${storageKey}_was_connected`, 'true');
+        localStorage.setItem(`${storageKey}_last_port`, cleanPortName);
+        localStorage.setItem(`${storageKey}_source`, 'client_webserial');
+        localStorage.setItem(`${storageKey}_manual_disconnect`, 'false');
+        localStorage.setItem(`${storageKey}_port_meta`, JSON.stringify({
+          vid: pInfo.usbVendorId || 0,
+          pid: pInfo.usbProductId || 0,
+          portIndex: portObjIndex
+        }));
       } catch (_) { }
 
       return {
@@ -586,7 +664,8 @@ class UnifiedHardwarePortManager {
           stageId,
           stageName: stageName || `Stage ${stageId}`,
           portType: portType || 'Optical Port',
-          comPortLabel: cleanPortName
+          comPortLabel: cleanPortName,
+          portIndex: portObjIndex
         });
       } else {
         result = await webSerialService.requestPortAndConnect(operatorId, {
@@ -604,12 +683,19 @@ class UnifiedHardwarePortManager {
         portType: portType || 'Optical Port'
       });
 
-      const storageKey = role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical');
+      const storageKey = this.getStorageKey(role, stageId);
       try {
+        const activePort = webSerialService.port;
+        const pInfo = activePort?.getInfo?.() || {};
         localStorage.setItem(`${storageKey}_was_connected`, 'true');
         localStorage.setItem(`${storageKey}_last_port`, cleanPortName);
         localStorage.setItem(`${storageKey}_source`, 'client_webserial');
         localStorage.setItem(`${storageKey}_manual_disconnect`, 'false');
+        localStorage.setItem(`${storageKey}_port_meta`, JSON.stringify({
+          vid: pInfo.usbVendorId || 0,
+          pid: pInfo.usbProductId || 0,
+          portIndex: portObjIndex
+        }));
       } catch (_) { }
 
       return {
@@ -636,19 +722,21 @@ class UnifiedHardwarePortManager {
         } catch (_) { }
       }
       if (portName) hardwarePortLockService.releaseLock(portName, stageId);
+      const storageKey = this.getStorageKey('laser', stageId);
       try {
-        localStorage.setItem(`zenmeter_laser_was_connected`, 'false');
-        localStorage.setItem(`zenmeter_laser_manual_disconnect`, 'true');
+        localStorage.setItem(`${storageKey}_was_connected`, 'false');
+        localStorage.setItem(`${storageKey}_manual_disconnect`, 'true');
         localStorage.removeItem('zenmeter_laser_port_stage4');
-        localStorage.removeItem('zenmeter_laser_last_port');
+        localStorage.removeItem(`${storageKey}_last_port`);
       } catch (_) { }
     } else if (role === 'pcb') {
       await pcbWebSerialService.disconnect();
       if (portName) hardwarePortLockService.releaseLock(portName, stageId);
+      const storageKey = this.getStorageKey('pcb', stageId);
       try {
-        localStorage.setItem('zenmeter_pcb_was_connected', 'false');
-        localStorage.setItem('zenmeter_pcb_manual_disconnect', 'true');
-        localStorage.removeItem('zenmeter_pcb_last_port');
+        localStorage.setItem(`${storageKey}_was_connected`, 'false');
+        localStorage.setItem(`${storageKey}_manual_disconnect`, 'true');
+        localStorage.removeItem(`${storageKey}_last_port`);
       } catch (_) { }
     } else {
       await webSerialService.disconnect();
@@ -671,7 +759,7 @@ class UnifiedHardwarePortManager {
       }
 
       if (portName) hardwarePortLockService.releaseLock(portName, stageId);
-      const storageKey = role === 'jig' ? 'zenmeter_jig' : (role === 'print' ? 'zenmeter_print' : 'zenmeter_optical');
+      const storageKey = this.getStorageKey(role, stageId);
       try {
         localStorage.setItem(`${storageKey}_was_connected`, 'false');
         localStorage.setItem(`${storageKey}_manual_disconnect`, 'true');
@@ -682,15 +770,26 @@ class UnifiedHardwarePortManager {
   }
 
   /**
-   * Disconnect, clear all local/session cached port labels & locks, and forget WebSerial permissions
-   * so the user can freshly pick/connect a port from Device Manager.
+   * Disconnect, clear ONLY this role's cached port labels & locks, and forget ONLY this role's WebSerial port
+   * so the user can freshly pick/connect a port for this role without affecting other roles.
    */
   async resetAllPorts({ role = 'optical', portName = null, stageId = null } = {}) {
+    const storageKey = this.getStorageKey(role, stageId);
+    const rolePortObj = role === 'laser'
+      ? laserWebSerialService.port
+      : (role === 'pcb' ? pcbWebSerialService.port : webSerialService.port);
+
+    let savedLastPort = portName;
+    let savedMeta = null;
+    try {
+      if (!savedLastPort) savedLastPort = localStorage.getItem(`${storageKey}_last_port`);
+      const rawMeta = localStorage.getItem(`${storageKey}_port_meta`);
+      if (rawMeta) savedMeta = JSON.parse(rawMeta);
+    } catch (_) { }
+
     try {
       await this.disconnectPort({ role, portName, stageId });
     } catch (_) { }
-
-    const storageKey = this.getStorageKey(role);
 
     try {
       localStorage.removeItem(`${storageKey}_was_connected`);
@@ -698,25 +797,49 @@ class UnifiedHardwarePortManager {
       localStorage.removeItem(`${storageKey}_source`);
       localStorage.removeItem(`${storageKey}_manual_disconnect`);
       localStorage.removeItem(`${storageKey}_port_stage4`);
-      localStorage.removeItem('zenmeter_paired_ports_registry');
-      localStorage.removeItem('zenmeter_laser_paired_ports_registry');
-      sessionStorage.removeItem('zenmeter_paired_ports_registry');
-      sessionStorage.removeItem('zenmeter_laser_paired_ports_registry');
+      localStorage.removeItem(`${storageKey}_port_meta`);
+      if (role === 'laser') {
+        localStorage.removeItem('zenmeter_laser_paired_ports_registry');
+        sessionStorage.removeItem('zenmeter_laser_paired_ports_registry');
+      } else if (role === 'optical' || role === 'jig' || role === 'print') {
+        localStorage.removeItem('zenmeter_paired_ports_registry');
+        sessionStorage.removeItem('zenmeter_paired_ports_registry');
+      }
     } catch (_) { }
 
     if (portName) {
-      hardwarePortLockService.releaseLock(portName);
+      hardwarePortLockService.releaseLock(portName, stageId);
     }
 
     if (this.isSupported()) {
-      try {
-        const ports = await navigator.serial.getPorts();
-        for (const p of (ports || [])) {
-          if (p && typeof p.forget === 'function') {
-            try { await p.forget(); } catch (_) { }
-          }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      if (rolePortObj && typeof rolePortObj.forget === 'function') {
+        if (!this.isPortUsedByOtherRole(rolePortObj, role)) {
+          try { await rolePortObj.forget(); } catch (_) { }
         }
-      } catch (_) { }
+      } else {
+        try {
+          const allPorts = await navigator.serial.getPorts();
+          const unusedPorts = (allPorts || []).filter(p => p && !this.isPortUsedByOtherRole(p, role));
+          const targetIdxMatch = String(savedLastPort || '').match(/Port\s*#(\d+)/i);
+          const targetIdx = targetIdxMatch ? (Number(targetIdxMatch[1]) - 1) : (savedMeta?.portIndex ?? -1);
+
+          let forgotAny = false;
+          if (targetIdx >= 0 && targetIdx < allPorts.length && !this.isPortUsedByOtherRole(allPorts[targetIdx], role)) {
+            const target = allPorts[targetIdx];
+            if (typeof target.forget === 'function') {
+              try { await target.forget(); forgotAny = true; } catch (_) { }
+            }
+          }
+          if (!forgotAny) {
+            for (const p of unusedPorts) {
+              if (typeof p.forget === 'function') {
+                try { await p.forget(); } catch (_) { }
+              }
+            }
+          }
+        } catch (_) { }
+      }
     }
   }
 
@@ -773,8 +896,9 @@ class UnifiedHardwarePortManager {
     config = {},
     operatorId = 'OPERATOR'
   }) {
-    const storageKey = this.getStorageKey(role);
+    const storageKey = this.getStorageKey(role, stageId);
 
+    // 0. Reuse in-memory open connections across React route / page changes
     if (role === 'pcb' && pcbWebSerialService.connected) {
       const stillActive = pcbWebSerialService.source !== 'client_webserial' || await pcbWebSerialService.checkPortStillConnected();
       if (stillActive) {
@@ -782,6 +906,32 @@ class UnifiedHardwarePortManager {
           success: true,
           portName: pcbWebSerialService.portName,
           source: pcbWebSerialService.source,
+          reused: true
+        };
+      }
+    }
+    if (role === 'laser' && laserWebSerialService.connected) {
+      const stillActive = laserWebSerialService.source !== 'client_webserial' || await laserWebSerialService.checkPortStillConnected();
+      if (stillActive) {
+        return {
+          success: true,
+          portName: laserWebSerialService.portName,
+          source: laserWebSerialService.source,
+          reused: true
+        };
+      }
+    }
+    if (role !== 'pcb' && role !== 'laser') {
+      const webSerialActive = Boolean(
+        webSerialService.isLocalAgent ||
+        (webSerialService.port && await webSerialService.checkPortStillConnected())
+      );
+      if (webSerialActive) {
+        return {
+          success: true,
+          portName: webSerialService.portName,
+          tunnelId: webSerialService.tunnelId || null,
+          source: webSerialService.isLocalAgent ? 'local_agent' : 'client_webserial',
           reused: true
         };
       }
@@ -799,14 +949,35 @@ class UnifiedHardwarePortManager {
       lastSource = localStorage.getItem(`${storageKey}_source`);
     } catch (_) { }
 
+    const isServer = this.isServerMachine();
+    const hasLocalAgent = !isServer && await localHardwareAgentService.checkAvailability();
+
+    // 0b. If Local Hardware Agent on System 2-7 already has this role open, re-attach immediately across F5 reload
+    if (hasLocalAgent && !manualDisconnect) {
+      try {
+        const agentStatus = await localHardwareAgentService.getStatus();
+        const agentConn = agentStatus?.[role];
+        if (agentConn?.connected && (agentConn.friendlyName || agentConn.path)) {
+          const portLabel = agentConn.friendlyName || agentConn.path;
+          return await this.connectPort({
+            role,
+            portName: portLabel,
+            stageId,
+            stageName,
+            portType,
+            config: { ...config, ...(agentConn.config || {}) },
+            operatorId
+          });
+        }
+      } catch (_) { }
+    }
+
     if (!wasConnected || manualDisconnect || !lastPort) {
       return null;
     }
 
     // Check if this is a server-managed port, Local Hardware Agent port, or client WebSerial port
     const availablePorts = await this.getAvailablePorts(role, stageId).catch(() => []);
-    const isServer = this.isServerMachine();
-    const hasLocalAgent = !isServer && await localHardwareAgentService.checkAvailability();
 
     if (!isServer && !hasLocalAgent && lastSource !== 'server' && !this.isSupported()) {
       return null;
@@ -820,29 +991,45 @@ class UnifiedHardwarePortManager {
         return pKey && lastKey ? pKey === lastKey : p.value === lastPort;
       });
 
-      if (availablePorts.length > 0 && !isStillPresent) {
-        console.warn(`[UnifiedPortManager] Restore ${role} skipped: port ${lastPort} is not physically connected.`);
-        try {
-          localStorage.setItem(`${storageKey}_was_connected`, 'false');
-        } catch (_) {}
-        return null;
+      if (availablePorts.length > 0 && !isStillPresent && (isServer || hasLocalAgent || lastKey)) {
+        const hasDifferentExplicitComs = availablePorts.every(p => {
+          const pKey = extractComKey(p.value);
+          return !lastKey || (pKey && pKey !== lastKey);
+        });
+        if (hasDifferentExplicitComs) {
+          console.warn(`[UnifiedPortManager] Restore ${role} skipped: port ${lastPort} is not physically connected.`);
+          try {
+            localStorage.setItem(`${storageKey}_was_connected`, 'false');
+          } catch (_) {}
+          return null;
+        }
       }
     } catch (_) { }
 
-    try {
-      return await this.connectPort({
-        role,
-        portName: lastPort,
-        stageId,
-        stageName,
-        portType,
-        config,
-        operatorId
-      });
-    } catch (e) {
-      console.warn(`[UnifiedPortManager] Restore ${role} failed:`, e.message);
-      return null;
+    const maxAttempts = 12; // Up to ~6 seconds (12 x 500ms) for Windows/Chrome to release COM handle after F5
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.connectPort({
+          role,
+          portName: lastPort,
+          stageId,
+          stageName,
+          portType,
+          config,
+          operatorId,
+          autoRestore: true
+        });
+      } catch (e) {
+        const msg = String(e?.message || '').toLowerCase();
+        const isManualOrBlocked = msg.includes('manual') || msg.includes('read only') || msg.includes('in use by');
+        if (attempt === maxAttempts || isManualOrBlocked) {
+          console.warn(`[UnifiedPortManager] Restore ${role} failed after ${attempt} attempt(s):`, e.message);
+          return null;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
     }
+    return null;
   }
 
   /**
@@ -898,23 +1085,29 @@ class UnifiedHardwarePortManager {
         await laserWebSerialService.disconnect(true);
         if (pName) hardwarePortLockService.releaseLock(pName);
         try {
-          localStorage.setItem('zenmeter_laser_was_connected', 'false');
-          localStorage.removeItem('zenmeter_laser_last_port');
+          ['zenmeter_laser', 'stage9_laser'].forEach((k) => {
+            localStorage.setItem(`${k}_was_connected`, 'false');
+            localStorage.removeItem(`${k}_last_port`);
+          });
         } catch (_) { }
       } else if (msg.role === 'pcb') {
         await pcbWebSerialService.disconnect(true);
         if (pName) hardwarePortLockService.releaseLock(pName);
         try {
-          localStorage.setItem('zenmeter_pcb_was_connected', 'false');
-          localStorage.removeItem('zenmeter_pcb_last_port');
+          ['zenmeter_pcb', 'stage9_pcb'].forEach((k) => {
+            localStorage.setItem(`${k}_was_connected`, 'false');
+            localStorage.removeItem(`${k}_last_port`);
+          });
         } catch (_) { }
       } else if (msg.role === 'optical' || msg.role === 'jig' || msg.role === 'print') {
         await webSerialService.disconnect(true);
         if (pName) hardwarePortLockService.releaseLock(pName);
-        const storageKey = msg.role === 'jig' ? 'zenmeter_jig' : (msg.role === 'print' ? 'zenmeter_print' : 'zenmeter_optical');
+        const keys = msg.role === 'jig' ? ['zenmeter_jig'] : (msg.role === 'print' ? ['zenmeter_print'] : ['zenmeter_optical', 'stage9_optical']);
         try {
-          localStorage.setItem(`${storageKey}_was_connected`, 'false');
-          localStorage.removeItem(`${storageKey}_last_port`);
+          keys.forEach((k) => {
+            localStorage.setItem(`${k}_was_connected`, 'false');
+            localStorage.removeItem(`${k}_last_port`);
+          });
         } catch (_) { }
       }
       if (callback) callback(msg.role, pName, msg.reason);

@@ -34,6 +34,7 @@ export default function HardwarePortModal({
   onChangeConfig
 }) {
   React.useEffect(() => {
+    if (connected || checking) return;
     if (portOptions.length > 0) {
       const exists = portOptions.some(o => o.value === selectedPort);
       if (!exists && onSelectPort) {
@@ -45,7 +46,7 @@ export default function HardwarePortModal({
     } else if (selectedPort && onSelectPort) {
       onSelectPort('');
     }
-  }, [portOptions, selectedPort, onSelectPort]);
+  }, [portOptions, selectedPort, onSelectPort, connected, checking]);
 
   const handleSelectChange = (e) => {
     const val = e.target.value;

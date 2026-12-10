@@ -55,7 +55,14 @@ class HardwarePortLockService {
         }
       });
 
-      // Maintain active lock heartbeat and do not aggressively drop locks on F5 refresh
+      // Release this tab's locks immediately on page reload (F5) or tab close
+      const handleUnload = () => {
+        this.releaseAllTabLocks();
+      };
+      window.addEventListener('beforeunload', handleUnload);
+      window.addEventListener('pagehide', handleUnload);
+
+      // Maintain active lock heartbeat
       setInterval(() => {
         this.heartbeatOwnLocks();
       }, 10000);

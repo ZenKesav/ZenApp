@@ -78,12 +78,12 @@ class LaserWebSerialService {
   formatDeviceName(info = {}, index = 0, customLabel = '') {
     const vid = info.usbVendorId || 0;
     const pid = info.usbProductId || 0;
-    if (!vid && !pid) return ''; // Skip ghost/disconnected device with no VID/PID
     const reg = this.getDeviceRegistry();
     const registeredName = reg[`${vid}_${pid}_${index}`];
 
     let baseName = null;
-    if (vid === 0x10C4) baseName = 'Silicon Labs CP210x USB to UART Bridge';
+    if (!vid && !pid) baseName = `Communications Port (Port #${index + 1})`;
+    else if (vid === 0x10C4) baseName = 'Silicon Labs CP210x USB to UART Bridge';
     else if (vid === 0x0403 && pid === 0x6001) baseName = 'USB Serial Port';
     else if (vid === 0x0403 && pid === 0x6015) baseName = 'FT230X USB Serial Port';
     else if (vid === 0x1A86) baseName = 'CH340 USB Serial Adapter';
@@ -92,7 +92,7 @@ class LaserWebSerialService {
     else baseName = 'USB Serial Port';
 
     const label = customLabel ? String(customLabel).trim() : (registeredName || '');
-    if (label) {
+    if (label && label.toLowerCase() !== 'usb serial port') {
       if (/^COM\d+$/i.test(label)) {
         return `USB Serial Port (${label.toUpperCase()})`;
       }
@@ -101,7 +101,7 @@ class LaserWebSerialService {
       }
       return `${baseName} (${label})`;
     }
-    return baseName;
+    return baseName.includes('Port #') ? baseName : `${baseName} (Port #${index + 1})`;
   }
 
   async checkPortStillConnected() {
@@ -287,7 +287,7 @@ class LaserWebSerialService {
     if (!portInstance) throw new Error('No port instance provided.');
 
     // 1. Only reject if port is ACTUALLY connected and actively used by Optical Port
-    if (webSerialService && webSerialService.connected && webSerialService.port === portInstance) {
+    if (webSerialService && webSerialService.port === portInstance && (webSerialService.reading || webSerialService.port?.readable)) {
       throw new Error('This USB port is already in use by Optical Port. Please select another COM port or disconnect Optical Port first.');
     }
 
@@ -307,9 +307,10 @@ class LaserWebSerialService {
     this.port = portInstance;
     try {
       const info = portInstance.getInfo?.() || {};
-      this.portName = this.formatDeviceName(info, 0, serialConfig?.comPortLabel || '');
+      const portIdx = Number.isInteger(serialConfig?.portIndex) ? serialConfig.portIndex : 0;
+      this.portName = this.formatDeviceName(info, portIdx, serialConfig?.comPortLabel || '');
       if (serialConfig?.comPortLabel) {
-        this.saveDeviceRegistryName(info, 0, this.portName);
+        this.saveDeviceRegistryName(info, portIdx, this.portName);
       }
     } catch (e) {
       this.portName = 'Laser Port';

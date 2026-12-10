@@ -94,12 +94,12 @@ class WebSerialService {
   formatDeviceName(info = {}, index = 0, customLabel = '') {
     const vid = info.usbVendorId || 0;
     const pid = info.usbProductId || 0;
-    if (!vid && !pid) return ''; // Skip ghost/disconnected device with no VID/PID
     const reg = this.getDeviceRegistry();
     const registeredName = reg[`${vid}_${pid}_${index}`];
 
     let baseName = null;
-    if (vid === 0x10C4) baseName = 'Silicon Labs CP210x USB to UART Bridge';
+    if (!vid && !pid) baseName = `Communications Port (Port #${index + 1})`;
+    else if (vid === 0x10C4) baseName = 'Silicon Labs CP210x USB to UART Bridge';
     else if (vid === 0x0403 && pid === 0x6001) baseName = 'USB Serial Port';
     else if (vid === 0x0403 && pid === 0x6015) baseName = 'FT230X USB Optical Probe';
     else if (vid === 0x1A86) baseName = 'CH340 USB Serial Adapter';
@@ -108,16 +108,16 @@ class WebSerialService {
     else baseName = 'USB Serial Port';
 
     const label = customLabel ? String(customLabel).trim() : (registeredName || '');
-    if (label) {
+    if (label && label.toLowerCase() !== 'usb serial port') {
       if (/^COM\d+$/i.test(label)) {
         return `USB Serial Port (${label.toUpperCase()})`;
       }
-      if (label.includes('(')) {
+      if (label.includes('(') || label.toLowerCase() === baseName.toLowerCase()) {
         return label;
       }
       return `${baseName} (${label})`;
     }
-    return baseName;
+    return baseName.includes('Port #') ? baseName : `${baseName} (Port #${index + 1})`;
   }
 
   async getPairedPorts(customLabel = '') {
@@ -181,11 +181,22 @@ class WebSerialService {
         } catch (_) { }
       }
 
-      // STRICT ISOLATION: ONLY disconnect and notify if THIS service's port was unplugged!
-      if (isOurPort) {
-        await this.disconnect();
-        if (onDisconnect) onDisconnect(port);
-      }
+      if (!isOurPort) return;
+
+      // Debounce brief USB/EMI glitches (e.g. when PCB relay switches on OK):
+      // Wait 600ms and re-verify whether the port is truly gone before disconnecting.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      if (!this.port) return;
+      try {
+        const portsAfter = await navigator.serial.getPorts();
+        const stillPresent = (portsAfter || []).some(p => p === this.port && p.connected !== false);
+        if (stillPresent) {
+          return;
+        }
+      } catch (_) { }
+
+      await this.disconnect();
+      if (onDisconnect) onDisconnect(port);
     };
 
     try {
@@ -312,9 +323,10 @@ class WebSerialService {
 
     try {
       const info = portInstance.getInfo?.() || {};
-      this.portName = this.formatDeviceName(info, 0, serialConfig?.comPortLabel || '');
+      const portIdx = Number.isInteger(serialConfig?.portIndex) ? serialConfig.portIndex : 0;
+      this.portName = this.formatDeviceName(info, portIdx, serialConfig?.comPortLabel || '');
       if (serialConfig?.comPortLabel) {
-        this.saveDeviceRegistryName(info, 0, this.portName);
+        this.saveDeviceRegistryName(info, portIdx, this.portName);
       }
     } catch (e) {
       this.portName = 'USB Serial Port';
