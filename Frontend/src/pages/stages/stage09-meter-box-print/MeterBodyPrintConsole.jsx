@@ -525,6 +525,14 @@ export default function MeterBodyPrintConsole({
   const [pcbWaitSeconds, setPcbWaitSeconds] = useState(0);
   const [pcbControllerAck, setPcbControllerAck] = useState(false);
   const pcbWaitTimerRef = useRef(null);
+  const pcbReadRetryTimerRef = useRef(null);
+
+  const clearPcbReadRetryTimer = () => {
+    if (pcbReadRetryTimerRef.current) {
+      clearTimeout(pcbReadRetryTimerRef.current);
+      pcbReadRetryTimerRef.current = null;
+    }
+  };
 
   const updateUsbConfig = (key, value) => {
     setUsbSerialConfig(prev => {
@@ -2665,13 +2673,14 @@ export default function MeterBodyPrintConsole({
         if (selectedForm) {
           setActiveFormId(selectedForm.form_id || selectedForm.id);
           const formConfig = selectedForm.print_config || {};
-          const isDummySerial = formConfig.serialNo === 'ZG0000105' || formConfig.serialNo === 'ZG0000205' || formConfig.serialNo === 'ZG0000022';
-          const isDummyImei = formConfig.imei === '865931087392880' || formConfig.imei === '865931087398129' || formConfig.imei === '865931087391616';
+          // Do not pre-populate Serial No, IMEI No, or NIC Sr.No from print_config;
+          // they must only appear after reading the meter via Optical Probe (or Demo Read).
           setCurrentConfig({
             ...DEFAULT_PRINT_SPECS,
             ...formConfig,
-            serialNo: isDummySerial ? '' : (formConfig.serialNo || ''),
-            imei: isDummyImei ? '' : (formConfig.imei || ''),
+            serialNo: '',
+            imei: '',
+            nicsrno: '',
             variableTexts: formConfig.variableTexts || [],
             logos: formConfig.logos || [],
             qrCodes: formConfig.qrCodes || [],
@@ -3347,13 +3356,14 @@ export default function MeterBodyPrintConsole({
     setReadMeterStatusMsg(null);
     setLastReadMeterData(null);
     const cfg = selected.print_config || DEFAULT_PRINT_SPECS;
-    const isDummySerial = cfg.serialNo === 'ZG0000105' || cfg.serialNo === 'ZG0000205' || cfg.serialNo === 'ZG0000022';
-    const isDummyImei = cfg.imei === '865931087392880' || cfg.imei === '865931087398129' || cfg.imei === '865931087391616';
+    // Do not pre-populate Serial No, IMEI No, or NIC Sr.No from print_config;
+    // they must only appear after reading the meter via Optical Probe (or Demo Read).
     setCurrentConfig({
       ...DEFAULT_PRINT_SPECS,
       ...cfg,
-      serialNo: isDummySerial ? '' : (cfg.serialNo || ''),
-      imei: isDummyImei ? '' : (cfg.imei || ''),
+      serialNo: '',
+      imei: '',
+      nicsrno: '',
       workId: selected.form_id,
       batchNo: selected.batch_no || cfg.batchNo || 'BATCH-2026-01',
       targetQty: selected.target_quantity || cfg.targetQty || 500,
@@ -3707,6 +3717,7 @@ export default function MeterBodyPrintConsole({
   // PCB Port Automation: Wait for Cycle Start when all 3 ports connect; run STATUS_REQUEST only after Cycle Start
   useEffect(() => {
     if (!pcbStatus.connected) {
+      clearPcbReadRetryTimer();
       if (pcbWaitTimerRef.current) {
         clearInterval(pcbWaitTimerRef.current);
         pcbWaitTimerRef.current = null;
@@ -3762,6 +3773,7 @@ export default function MeterBodyPrintConsole({
 
     const unsubStatus = pcbWebSerialService.onStatus((st) => {
       if (!st.connected && pcbStatusRef.current.connected) {
+        clearPcbReadRetryTimer();
         if (pcbWaitTimerRef.current) {
           clearInterval(pcbWaitTimerRef.current);
           pcbWaitTimerRef.current = null;
@@ -3786,6 +3798,7 @@ export default function MeterBodyPrintConsole({
       const state = pcbFlowStateRef.current;
 
       if (upper === 'CONTROLLER_RESET') {
+        clearPcbReadRetryTimer();
         if (pcbWaitTimerRef.current) {
           clearInterval(pcbWaitTimerRef.current);
           pcbWaitTimerRef.current = null;
@@ -3839,89 +3852,101 @@ export default function MeterBodyPrintConsole({
             clearInterval(pcbWaitTimerRef.current);
             pcbWaitTimerRef.current = null;
             setPcbWaitSeconds(0);
+            pcbFlowStateRef.current = 'READING_METER';
             setPcbFlowState('READING_METER');
 
-            if (!opticalStatusRef.current.connected) {
-              // Attempt automatic Optical recovery in case of a brief USB/relay glitch during the 10s wait
-              let recoveredOpt = null;
-              try {
-                if (localStorage.getItem('stage9_optical_manual_disconnect') !== 'true') {
-                  recoveredOpt = await unifiedHardwarePortManager.restorePortOnMount({
-                    role: 'optical',
-                    stageId: 9,
-                    stageName: 'Stage 9',
-                    portType: 'Optical Port',
-                    config: usbSerialConfig,
-                    operatorId: currentOperatorId
-                  });
-                }
-              } catch (_) { }
-
-              if (recoveredOpt) {
-                setSelectedOpticalPort(recoveredOpt.portName);
-                setSelectedPortId(recoveredOpt.portName);
-                setOpticalStatus(prev => ({
-                  ...prev,
-                  connected: true,
-                  port: recoveredOpt.portName,
-                  friendlyName: recoveredOpt.portName,
-                  source: recoveredOpt.source || (recoveredOpt.tunnelId ? 'client_webserial' : 'server'),
-                  tunnelId: recoveredOpt.tunnelId || null,
-                  checking: false
-                }));
-              } else {
-                setPcbFlowState('WAIT_READY');
-                setPrintLogs(prev => [
-                  { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB ERROR] Optical Port is disconnected at Read Meter time. Sending "METER_NOT_READING"...', status: 'ERROR' },
-                  ...prev
-                ]);
-                await pcbWebSerialService.sendCommand('METER_NOT_READING').catch(() => { });
-                return;
-              }
-            }
-
-            setPrintLogs(prev => [
-              { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB LOOP] 10s wait complete. Read Meter enabled — reading meter...', status: 'INFO' },
-              ...prev
-            ]);
-
-            const readRes = await handleReadMeterOpticalRef.current({ silentAlerts: true });
-            if (!pcbStatusRef.current.connected) return;
-
-            if (readRes && readRes.success && readRes.meterData) {
-              const laserStarted = await handleStartLaserPrintRef.current({
-                silentAlerts: true,
-                overrideMeterData: readRes.meterData
-              });
-              if (laserStarted) {
-                setPcbFlowState('PRINTING');
-                setPrintLogs(prev => [
-                  { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB PRINT] Meter read success & Laser armed. Sending "START_PRINT"...', status: 'SUCCESS' },
-                  ...prev
-                ]);
-                await pcbWebSerialService.sendCommand('START_PRINT').catch(() => { });
-              } else {
-                setLastReadMeterData(null);
-                setPcbFlowState('WAIT_READY');
-                await pcbWebSerialService.sendCommand('METER_NOT_READING').catch(() => { });
-              }
-            } else {
-              setLastReadMeterData(null);
-              setCurrentConfig(prev => ({
-                ...prev,
-                recordId: null,
-                serialNo: '',
-                imei: '',
-                deviceNo: '',
-                nicsrno: ''
-              }));
-              setPcbFlowState('WAIT_READY');
+            const scheduleReadRetry = (reasonMsg) => {
+              clearPcbReadRetryTimer();
+              if (!pcbStatusRef.current.connected || pcbFlowStateRef.current !== 'READING_METER') return;
               setPrintLogs(prev => [
-                { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB READ FAILED] Meter not reading / incomplete. Sending "METER_NOT_READING"...', status: 'WARNING' },
+                { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: `${reasonMsg} Retrying Read Meter in 2s...`, status: 'WARNING' },
                 ...prev
               ]);
-              await pcbWebSerialService.sendCommand('METER_NOT_READING').catch(() => { });
-            }
+              pcbReadRetryTimerRef.current = setTimeout(() => {
+                pcbReadRetryTimerRef.current = null;
+                if (!pcbStatusRef.current.connected || pcbFlowStateRef.current !== 'READING_METER') return;
+                runCycleReadAttempt();
+              }, 2000);
+            };
+
+            const runCycleReadAttempt = async () => {
+              if (!pcbStatusRef.current.connected || pcbFlowStateRef.current !== 'READING_METER') return;
+
+              if (!opticalStatusRef.current.connected) {
+                let recoveredOpt = null;
+                try {
+                  if (localStorage.getItem('stage9_optical_manual_disconnect') !== 'true') {
+                    recoveredOpt = await unifiedHardwarePortManager.restorePortOnMount({
+                      role: 'optical',
+                      stageId: 9,
+                      stageName: 'Stage 9',
+                      portType: 'Optical Port',
+                      config: usbSerialConfig,
+                      operatorId: currentOperatorId
+                    });
+                  }
+                } catch (_) { }
+
+                if (recoveredOpt) {
+                  setSelectedOpticalPort(recoveredOpt.portName);
+                  setSelectedPortId(recoveredOpt.portName);
+                  setOpticalStatus(prev => ({
+                    ...prev,
+                    connected: true,
+                    port: recoveredOpt.portName,
+                    friendlyName: recoveredOpt.portName,
+                    source: recoveredOpt.source || (recoveredOpt.tunnelId ? 'client_webserial' : 'server'),
+                    tunnelId: recoveredOpt.tunnelId || null,
+                    checking: false
+                  }));
+                } else {
+                  scheduleReadRetry('[PCB READ RETRY] Optical Port is disconnected.');
+                  return;
+                }
+              }
+
+              setPrintLogs(prev => [
+                { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB LOOP] Reading meter via Optical Port...', status: 'INFO' },
+                ...prev
+              ]);
+
+              const readRes = await handleReadMeterOpticalRef.current({ silentAlerts: true });
+              if (!pcbStatusRef.current.connected || pcbFlowStateRef.current !== 'READING_METER') return;
+
+              if (readRes && readRes.success && readRes.meterData) {
+                const laserStarted = await handleStartLaserPrintRef.current({
+                  silentAlerts: true,
+                  overrideMeterData: readRes.meterData
+                });
+                if (!pcbStatusRef.current.connected || pcbFlowStateRef.current !== 'READING_METER') return;
+                if (laserStarted) {
+                  clearPcbReadRetryTimer();
+                  pcbFlowStateRef.current = 'PRINTING';
+                  setPcbFlowState('PRINTING');
+                  setPrintLogs(prev => [
+                    { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB PRINT] Meter read success & Laser armed. Sending "START_PRINT"...', status: 'SUCCESS' },
+                    ...prev
+                  ]);
+                  await pcbWebSerialService.sendCommand('START_PRINT').catch(() => { });
+                } else {
+                  setLastReadMeterData(null);
+                  scheduleReadRetry('[PCB READ RETRY] Laser arming failed.');
+                }
+              } else {
+                setLastReadMeterData(null);
+                setCurrentConfig(prev => ({
+                  ...prev,
+                  recordId: null,
+                  serialNo: '',
+                  imei: '',
+                  deviceNo: '',
+                  nicsrno: ''
+                }));
+                scheduleReadRetry('[PCB READ RETRY] Meter not reading / incomplete.');
+              }
+            };
+
+            await runCycleReadAttempt();
           }
         }, 1000);
       } else if (upper === 'OK' && state === 'PRINTING') {
@@ -3931,6 +3956,7 @@ export default function MeterBodyPrintConsole({
           ...prev
         ]);
       } else if (upper === 'ABORTED') {
+        clearPcbReadRetryTimer();
         if (pcbWaitTimerRef.current) {
           clearInterval(pcbWaitTimerRef.current);
           pcbWaitTimerRef.current = null;
@@ -3967,6 +3993,7 @@ export default function MeterBodyPrintConsole({
       unsubLog();
       unsubStatus();
       unsubMsg();
+      clearPcbReadRetryTimer();
       if (pcbWaitTimerRef.current) {
         clearInterval(pcbWaitTimerRef.current);
         pcbWaitTimerRef.current = null;
@@ -3977,6 +4004,7 @@ export default function MeterBodyPrintConsole({
   // Operator Abort: Cancel current PCB cycle, stop laser (without DB save), send ABORT, wait for ABORTED -> MICHANE_READY
   const handleAbortPcbCycle = async () => {
     if (!pcbStatus.connected) return;
+    clearPcbReadRetryTimer();
     if (pcbWaitTimerRef.current) {
       clearInterval(pcbWaitTimerRef.current);
       pcbWaitTimerRef.current = null;
@@ -4048,12 +4076,14 @@ export default function MeterBodyPrintConsole({
         ...prev
       ]);
     }
+    pcbFlowStateRef.current = 'INIT_STATUS';
     setPcbFlowState('INIT_STATUS');
   };
 
   // Cycle Stop: Send CYCLE_STOP to PCB Port and wait for CONTROLLER_RESET
   const handleCycleStop = async () => {
     if (!pcbStatusRef.current.connected) return;
+    clearPcbReadRetryTimer();
     if (pcbWaitTimerRef.current) {
       clearInterval(pcbWaitTimerRef.current);
       pcbWaitTimerRef.current = null;
@@ -4075,6 +4105,7 @@ export default function MeterBodyPrintConsole({
 
     setPcbWaitSeconds(0);
     setPcbControllerAck(false);
+    pcbFlowStateRef.current = 'STOPPING';
     setPcbFlowState('STOPPING');
     setPrintLogs(prev => [
       { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB CYCLE] Operator clicked Cycle Stop. Sending "CYCLE_STOP" & waiting for "CONTROLLER_RESET"...', status: 'WARNING' },

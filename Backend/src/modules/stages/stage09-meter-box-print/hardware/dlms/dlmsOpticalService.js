@@ -787,6 +787,33 @@ class DlmsOpticalService {
       throw new Error(missingErr);
     }
 
+    // Normalize System Title (8 bytes / 16 hex) and AES keys (16 bytes / 32 hex),
+    // automatically converting exact-length ASCII inputs to Hex for Gurux DLMS.
+    const normalizeDlmsHexKey = (value, expectedBytes, fieldName) => {
+      const cleaned = String(value || '').trim();
+      const hexNoSpaces = cleaned.replace(/\s+/g, '');
+      const expectedHexLen = expectedBytes * 2;
+      if (/^[0-9a-fA-F]+$/.test(hexNoSpaces) && hexNoSpaces.length === expectedHexLen) {
+        return hexNoSpaces.toUpperCase();
+      }
+      const asciiBytes = Buffer.from(cleaned, 'utf8');
+      if (asciiBytes.length === expectedBytes) {
+        return asciiBytes.toString('hex').toUpperCase();
+      }
+      throw new Error(
+        `Invalid DLMS ${fieldName}: expected ${expectedHexLen} hex chars or ${expectedBytes} ASCII chars (got ${cleaned.length} chars).`
+      );
+    };
+
+    try {
+      dlmsSystemTitle = normalizeDlmsHexKey(dlmsSystemTitle, 8, 'System Title');
+      dlmsBlockCipherKey = normalizeDlmsHexKey(dlmsBlockCipherKey, 16, 'Block Cipher Key');
+      dlmsAuthKey = normalizeDlmsHexKey(dlmsAuthKey, 16, 'Auth Key');
+    } catch (normErr) {
+      addLog(normErr.message, 'ERROR');
+      throw normErr;
+    }
+
     // 1. Resolve COM port or Client Tunnel with device isolation
     const effectiveTunnelId = tunnel_id || tunnelId;
     const effectiveDeviceId = device_id || deviceId;

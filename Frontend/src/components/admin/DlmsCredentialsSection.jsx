@@ -11,22 +11,22 @@ const DLMS_FIELDS = [
   {
     key: 'dlms_system_title',
     metaKey: 'has_system_title',
-    label: 'System Title (Hex)',
-    placeholder: 'Enter system title',
+    label: 'System Title (Hex / 8-char ASCII)',
+    placeholder: '16 hex chars or 8 ASCII chars',
     colClass: 'col-12 col-md-6'
   },
   {
     key: 'dlms_block_cipher_key',
     metaKey: 'has_block_cipher_key',
-    label: 'Block Cipher Key (Hex)',
-    placeholder: 'Enter block cipher key',
+    label: 'Block Cipher Key (Hex / 16-char ASCII)',
+    placeholder: '32 hex chars or 16 ASCII chars',
     colClass: 'col-12'
   },
   {
     key: 'dlms_auth_key',
     metaKey: 'has_auth_key',
-    label: 'Auth Key (Hex)',
-    placeholder: 'Enter auth key',
+    label: 'Auth Key (Hex / 16-char ASCII)',
+    placeholder: '32 hex chars or 16 ASCII chars',
     colClass: 'col-12'
   }
 ];
