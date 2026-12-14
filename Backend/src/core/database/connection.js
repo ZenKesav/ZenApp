@@ -316,6 +316,7 @@ async function initDatabase() {
         device_no VARCHAR(100),
         imei_no VARCHAR(100),
         nic_sr_no VARCHAR(100),
+        mm_yyyy VARCHAR(20) DEFAULT NULL,
         raw_dlms_data JSONB,
         operator_id VARCHAR(50),
         operator_name VARCHAR(100) DEFAULT NULL,

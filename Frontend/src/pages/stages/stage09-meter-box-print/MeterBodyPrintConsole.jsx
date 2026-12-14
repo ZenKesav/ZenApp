@@ -347,7 +347,7 @@ export default function MeterBodyPrintConsole({
   const isQC = rawRole === 'QC' || rawRole.includes('QC') || rawRole.includes('QUALITY');
   const isAdmin = rawRole === 'ADMIN' || rawRole.includes('ADMIN') || rawRole.includes('IT');
   const isOperator = rawRole === 'OPERATOR' || (!isAdmin && !isSupervisor && !isQC);
-  const hideProductionMetrics = false; // Production metrics are visible identically for Operator, QC Tester, and Supervisor
+  const hideProductionMetrics = isSupervisor || isQC; // Hide Target/Completed/Remaining & progress bar for Supervisor and QC
 
   // On /stages/:stageId execution console, Operator, Supervisor, and QC all use the operational console.
   // Work ID configuration is only enabled when explicitly requested via propCanManage={true}.
@@ -366,10 +366,10 @@ export default function MeterBodyPrintConsole({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Laser printing state: when user clicks Laser Print, wait for Laser Machine inputs (F1, F2, F3)
+  // Laser printing state: when user clicks Laser Print, wait for Laser Machine inputs (meter_serial, imei_no, nic_sr_no, mm_yyyy)
   const [isPrinting, setIsPrinting] = useState(false);
   const [isLaserActive, setIsLaserActive] = useState(false);
-  const [laserQueryStatus, setLaserQueryStatus] = useState({ f1: false, f2: false, f3: false });
+  const [laserQueryStatus, setLaserQueryStatus] = useState({ meter_serial: false, imei_no: false, nic_sr_no: false, mm_yyyy: false });
   const laserPollTimerRef = useRef(null);
   const [printProgress, setPrintProgress] = useState(0);
   const [showTerminal, setShowTerminal] = useState(false);
@@ -526,6 +526,15 @@ export default function MeterBodyPrintConsole({
   const [pcbControllerAck, setPcbControllerAck] = useState(false);
   const pcbWaitTimerRef = useRef(null);
   const pcbReadRetryTimerRef = useRef(null);
+  const pcbStopTimerRef = useRef(null);
+  const pcbPhysicalDisconnectRef = useRef(false);
+
+  const clearPcbStopTimer = () => {
+    if (pcbStopTimerRef.current) {
+      clearTimeout(pcbStopTimerRef.current);
+      pcbStopTimerRef.current = null;
+    }
+  };
 
   const clearPcbReadRetryTimer = () => {
     if (pcbReadRetryTimerRef.current) {
@@ -858,6 +867,7 @@ export default function MeterBodyPrintConsole({
       if (isUserInitiated) {
         localStorage.setItem('stage9_pcb_was_connected', 'false');
         localStorage.setItem('stage9_pcb_manual_disconnect', 'true');
+        localStorage.removeItem('stage9_pcb_cycle_active');
       }
     } catch (_) { }
     setPcbStatus({
@@ -909,11 +919,13 @@ export default function MeterBodyPrintConsole({
     const s = lastReadMeterData?.serialNo ?? currentConfig?.serialNo;
     const i = lastReadMeterData?.imeiNo ?? currentConfig?.imei;
     let n = lastReadMeterData?.nicSrNo ?? currentConfig?.nicsrno;
+    const m = lastReadMeterData?.mmYyyy ?? lastReadMeterData?.mm_yyyy ?? currentConfig?.mmYyyy;
     if (n && n === `NIC-${s}`) n = '';
 
     if (isEmptyValue(s)) missing.push('Serial No');
     if (isEmptyValue(i)) missing.push('IMEI No');
     if (isEmptyValue(n)) missing.push('NIC Sr. No');
+    if (isEmptyValue(m)) missing.push('MM/YYYY');
     return missing;
   })();
 
@@ -922,6 +934,7 @@ export default function MeterBodyPrintConsole({
     !isEmptyValue(lastReadMeterData.serialNo) &&
     !isEmptyValue(lastReadMeterData.imeiNo) &&
     !isEmptyValue(lastReadMeterData.nicSrNo) &&
+    !isEmptyValue(lastReadMeterData.mmYyyy ?? lastReadMeterData.mm_yyyy) &&
     lastReadMeterData.nicSrNo !== `NIC-${lastReadMeterData.serialNo}` &&
     missingMeterFields.length === 0
   );
@@ -934,14 +947,15 @@ export default function MeterBodyPrintConsole({
   );
 
   // Meter reading workflow: Laser Print is allowed ONLY IF:
-  // 1. A meter reading has been completed or demo meter is loaded
-  // 2. Serial No, IMEI No, and NIC Sr. No are ALL 3 present (none missing!)
-  // 3. For real meters: successfully persisted in PostgreSQL (savedToDb === true)
+  // 1. A meter reading has been completed
+  // 2. Serial No, IMEI No, NIC Sr. No, and MM/YYYY are ALL present (none missing!)
+  // 3. Successfully persisted in PostgreSQL (savedToDb === true)
   // 4. Print status is NOT printed (print is null / unprinted)
-  // 5. Optical cable is connected (or demo mode) and not currently reading
+  // 5. Optical cable is connected and not currently reading
   const hasValidMeterData = Boolean(
     lastReadMeterData &&
-    (lastReadMeterData.isDemo || (lastReadMeterData.savedToDb !== false && lastReadMeterData.recordId)) &&
+    lastReadMeterData.savedToDb !== false &&
+    lastReadMeterData.recordId &&
     !lastReadMeterData.isIncomplete &&
     hasAllThreeNumbers &&
     !isMeterAlreadyPrinted &&
@@ -950,7 +964,7 @@ export default function MeterBodyPrintConsole({
 
   // Meter read is incomplete if real data was read but is missing required fields or not saved to DB
   const isIncompleteRead = Boolean(
-    lastReadMeterData && !lastReadMeterData.isDemo && (
+    lastReadMeterData && (
       lastReadMeterData.isIncomplete ||
       lastReadMeterData.savedToDb === false ||
       !lastReadMeterData.recordId ||
@@ -2029,17 +2043,19 @@ export default function MeterBodyPrintConsole({
         const validSerial = meterData.serialNo ? String(meterData.serialNo).trim() : '';
         const validImei = meterData.imeiNo ? String(meterData.imeiNo).trim() : '';
         let validNic = meterData.nicSrNo ? String(meterData.nicSrNo).trim() : '';
+        const validMmYyyy = (meterData.mmYyyy || meterData.mm_yyyy) ? String(meterData.mmYyyy || meterData.mm_yyyy).trim() : '';
         if (validSerial && (validNic === `NIC-${validSerial}` || validNic === `NIC-ZG-${validSerial}`)) {
           validNic = '';
         }
 
-        // Missing fields check: Serial No, IMEI No, and NIC Sr. No
+        // Missing fields check: Serial No, IMEI No, NIC Sr. No, and MM/YYYY
         const currentMissing = Array.isArray(res.missingFields) && res.missingFields.length > 0
           ? res.missingFields
           : [
             isEmptyValue(validSerial) && 'Serial No',
             isEmptyValue(validImei) && 'IMEI No',
-            isEmptyValue(validNic) && 'NIC Sr.No'
+            isEmptyValue(validNic) && 'NIC Sr.No',
+            isEmptyValue(validMmYyyy) && 'MM/YYYY'
           ].filter(Boolean);
 
         const isIncomplete = Boolean(
@@ -2066,6 +2082,7 @@ export default function MeterBodyPrintConsole({
             serialNo: validSerial,
             imeiNo: validImei,
             nicSrNo: validNic,
+            mmYyyy: validMmYyyy,
             deviceNo: meterData.deviceNo || '',
             recordId: null,
             savedToDb: false,
@@ -2084,7 +2101,9 @@ export default function MeterBodyPrintConsole({
             serialNo: validSerial,
             imei: validImei,
             deviceNo: meterData.deviceNo || '',
-            nicsrno: validNic
+            nicsrno: validNic,
+            mmYyyy: validMmYyyy,
+            mfgDate: validMmYyyy || prev.mfgDate
           }));
 
           // Reload DB records so table reflects true DB state (0 records added)
@@ -2102,7 +2121,7 @@ export default function MeterBodyPrintConsole({
             {
               id: Date.now(),
               time: timeLabel,
-              msg: `[DB SAVE REJECTED] Incomplete meter readout. Missing: ${missingText}. All 3 numbers (Serial No, IMEI No, NIC Sr.No) are required. Data was NOT saved to DB.`,
+              msg: `[DB SAVE REJECTED] Incomplete meter readout. Missing: ${missingText}. All 4 fields (Serial No, IMEI No, NIC Sr.No, MM/YYYY) are required. Data was NOT saved to DB.`,
               status: 'ERROR'
             },
             ...prev
@@ -2189,6 +2208,7 @@ export default function MeterBodyPrintConsole({
           serialNo: validSerial,
           imeiNo: validImei,
           nicSrNo: validNic,
+          mmYyyy: validMmYyyy,
           recordId: savedRecord?.id || null,
           savedToDb: true,
           isIncomplete: false,
@@ -2207,7 +2227,9 @@ export default function MeterBodyPrintConsole({
           serialNo: validSerial,
           imei: validImei,
           deviceNo: meterData.deviceNo || '',
-          nicsrno: validNic
+          nicsrno: validNic,
+          mmYyyy: validMmYyyy,
+          mfgDate: validMmYyyy || prev.mfgDate
         }));
 
         syncProgressFromResponse(res);
@@ -2508,132 +2530,6 @@ export default function MeterBodyPrintConsole({
 
     if (isConfirmed && enteredNic) {
       await saveUpdatedNicToDb(targetSerial, enteredNic.trim().toUpperCase());
-    }
-  };
-
-  // Handle Demo Read Meter (Manual entry of meter_no, imei_no, nic_sr_no for Laser Print testing)
-  const handleDemoReadMeter = async () => {
-    if (!activeFormId || activeFormId === 'UNASSIGNED') {
-      showErrorAlert('Work Order Required', 'Please select an active Work ID first before entering demo meter data.');
-      return;
-    }
-
-    const defaultMeter = currentConfig.serialNo || '12345678';
-    const defaultImei = currentConfig.imei || '1234567890123456';
-    const defaultNic = currentConfig.nicsrno || '87654321';
-
-    const { value: formValues } = await Swal.fire({
-      title: '<div class="d-flex align-items-center justify-content-center gap-2"><i class="ti ti-forms text-primary"></i><span>Demo Read Meter</span></div>',
-      html: `
-        <div class="text-start small p-2">
-          <p class="text-muted mb-3" style="font-size: 13px;">
-            Manually enter the meter details below for laser testing. These demo values will <strong>NOT</strong> be saved to the database, but will be sent to the Laser Machine COM port when it queries <strong>F1</strong>, <strong>F2</strong>, or <strong>F3</strong>.
-          </p>
-          <div class="mb-3">
-            <label class="form-label fw-bold small text-dark mb-1">
-              <span class="badge bg-primary text-white me-1 font-mono">F3</span> Meter Serial No:
-            </label>
-            <input id="demo_meter_no" class="form-control form-control-sm font-mono" placeholder="e.g. 12345678" value="${defaultMeter}" />
-          </div>
-          <div class="mb-3">
-            <label class="form-label fw-bold small text-dark mb-1">
-              <span class="badge bg-info text-white me-1 font-mono">F1</span> IMEI No:
-            </label>
-            <input id="demo_imei_no" class="form-control form-control-sm font-mono" placeholder="e.g. 1234567890123456" value="${defaultImei}" />
-          </div>
-          <div class="mb-2">
-            <label class="form-label fw-bold small text-dark mb-1">
-              <span class="badge bg-warning text-dark me-1 font-mono">F2</span> NIC Sr. No:
-            </label>
-            <input id="demo_nic_sr_no" class="form-control form-control-sm font-mono" placeholder="e.g. 87654321" value="${defaultNic}" />
-          </div>
-        </div>
-      `,
-      showCancelButton: true,
-      confirmButtonText: '<i class="ti ti-check me-1"></i> Load Demo & Enable Laser Print',
-      cancelButtonText: 'Cancel',
-      confirmButtonColor: '#10b981',
-      cancelButtonColor: '#6c757d',
-      customClass: {
-        popup: 'rounded-4 shadow-lg border-0 text-dark',
-        confirmButton: 'px-3 py-2 fw-semibold rounded-3',
-        cancelButton: 'px-3 py-2 fw-semibold rounded-3'
-      },
-      preConfirm: () => {
-        const meterNo = document.getElementById('demo_meter_no')?.value?.trim();
-        const imeiNo = document.getElementById('demo_imei_no')?.value?.trim();
-        const nicNo = document.getElementById('demo_nic_sr_no')?.value?.trim();
-
-        if (!meterNo) {
-          Swal.showValidationMessage('Please enter Meter Serial No (F3)');
-          return false;
-        }
-        if (!imeiNo) {
-          Swal.showValidationMessage('Please enter IMEI No (F1)');
-          return false;
-        }
-        if (!nicNo) {
-          Swal.showValidationMessage('Please enter NIC Sr. No (F2)');
-          return false;
-        }
-        return { meterNo: meterNo.toUpperCase(), imeiNo, nicNo: nicNo.toUpperCase() };
-      }
-    });
-
-    if (!formValues) return;
-
-    const { meterNo, imeiNo, nicNo } = formValues;
-
-    try {
-      // Demo Read Meter is for laser testing only: DO NOT SAVE TO DATABASE!
-      const validRecordData = {
-        serialNo: meterNo,
-        imeiNo: imeiNo,
-        nicSrNo: nicNo,
-        recordId: null,
-        isDemo: true,
-        savedToDb: false,
-        isIncomplete: false,
-        missingFields: [],
-        print: null,
-        printAt: null,
-        isAlreadyPrinted: false
-      };
-
-      setLastReadMeterData(validRecordData);
-      laserWebSerialService.setActiveMeter(validRecordData);
-
-      setCurrentConfig(prev => ({
-        ...prev,
-        recordId: null,
-        serialNo: meterNo,
-        imei: imeiNo,
-        nicsrno: nicNo
-      }));
-
-      const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-      setReadMeterStatusMsg({
-        text: `Demo Meter Data Loaded (${meterNo}) — Ready for Laser Print (Not saved to DB)`,
-        time: timeLabel,
-        type: 'SUCCESS'
-      });
-      setPrintLogs(prev => [
-        {
-          id: Date.now(),
-          time: timeLabel,
-          msg: `[DEMO READ] Demo meter details loaded in memory (S/N: ${meterNo}, IMEI: ${imeiNo}, NIC: ${nicNo}). Laser Machine armed for F1, F2, F3 queries. (Demo mode: NOT saved to database).`,
-          status: 'SUCCESS'
-        },
-        ...prev
-      ]);
-      showSuccessAlert(
-        'Demo Meter Ready',
-        `Meter Serial: ${meterNo}\nIMEI No: ${imeiNo}\nNIC Sr. No: ${nicNo}\n\n(Demo Mode: This data is for laser testing and is NOT saved to the database. Click "Laser Print" to proceed.)`
-      );
-    } catch (err) {
-      console.error('Error loading demo meter data:', err);
-      showErrorAlert('Demo Meter Error', err.message || 'Could not load demo meter details.');
     }
   };
 
@@ -3442,8 +3338,8 @@ export default function MeterBodyPrintConsole({
       return false;
     }
 
-    if (!opticalStatus.connected && !effectiveMeter?.isDemo && !effectiveMeter?.savedToDb) {
-      if (!silentAlerts) showErrorAlert('Optical Cable Required', 'Optical cable is disconnected. Please connect the USB Optical Cable or use Demo Read Meter to execute Laser Print.');
+    if (!opticalStatus.connected && !effectiveMeter?.savedToDb) {
+      if (!silentAlerts) showErrorAlert('Optical Cable Required', 'Optical cable is disconnected. Please connect the USB Optical Cable to execute Laser Print.');
       return false;
     }
 
@@ -3482,30 +3378,34 @@ export default function MeterBodyPrintConsole({
     const nowTime = new Date().toLocaleTimeString();
 
     setIsLaserActive(true);
-    setLaserQueryStatus({ f1: false, f2: false, f3: false });
+    setLaserQueryStatus({ meter_serial: false, imei_no: false, nic_sr_no: false, mm_yyyy: false });
 
     setPrintLogs(prev => [
       {
         id: Date.now(),
         time: nowTime,
-        msg: `[LASER ARMED] Laser Port (${targetLaserPort || 'COM'}) listening for F1, F2, F3. Waiting for Laser trigger...`,
+        msg: `[LASER ARMED] Laser Port (${targetLaserPort || 'COM'}) listening for meter_serial, imei_no, nic_sr_no, mm_yyyy. Waiting for Laser trigger...`,
         status: 'INFO'
       },
       ...prev
     ]);
+
+    const effectiveMmYyyy = effectiveMeter.mmYyyy || effectiveMeter.mm_yyyy || currentConfig.mmYyyy || null;
 
     try {
       if (laserStatus.source === 'client_webserial' || laserStatus.source === 'local_agent') {
         laserWebSerialService.startLaserSession({
           serialNo: targetSerial,
           imeiNo: effectiveMeter.imeiNo || currentConfig.imei || null,
-          nicSrNo: effectiveMeter.nicSrNo || currentConfig.nicsrno || null
+          nicSrNo: effectiveMeter.nicSrNo || currentConfig.nicsrno || null,
+          mmYyyy: effectiveMmYyyy
         });
       } else {
         await stage09Service.startLaserSession({
           meter_serial_no: targetSerial,
           imei_no: effectiveMeter.imeiNo || currentConfig.imei || null,
           nic_sr_no: effectiveMeter.nicSrNo || currentConfig.nicsrno || null,
+          mm_yyyy: effectiveMmYyyy,
           port: targetLaserPort
         });
 
@@ -3584,7 +3484,7 @@ export default function MeterBodyPrintConsole({
 
       setIsLaserActive(false);
 
-      const anyDataTransmitted = sessionSent.f1 || sessionSent.f2 || sessionSent.f3;
+      const anyDataTransmitted = sessionSent.meter_serial || sessionSent.imei_no || sessionSent.nic_sr_no || sessionSent.mm_yyyy;
       const targetSerial = String(lastReadMeterData?.serialNo || currentConfig.serialNo || '').trim();
       const activeForm = workForms.find(f => String(f.form_id) === String(activeFormId) || String(f.id) === String(activeFormId));
       const targetRecordId = lastReadMeterData?.recordId || currentConfig.recordId || null;
@@ -3597,38 +3497,22 @@ export default function MeterBodyPrintConsole({
         {
           id: Date.now(),
           time: nowTime,
-          msg: `[LASER STOPPED] Serial communication stopped by operator. F3(Serial): ${sessionSent.f3 ? 'SENT' : 'NO'}, F2(NIC): ${sessionSent.f2 ? 'SENT' : 'NO'}, F1(IMEI): ${sessionSent.f1 ? 'SENT' : 'NO'}.`,
+          msg: `[LASER STOPPED] Serial communication stopped by operator. meter_serial: ${sessionSent.meter_serial ? 'SENT' : 'NO'}, imei_no: ${sessionSent.imei_no ? 'SENT' : 'NO'}, nic_sr_no: ${sessionSent.nic_sr_no ? 'SENT' : 'NO'}, mm_yyyy: ${sessionSent.mm_yyyy ? 'SENT' : 'NO'}.`,
           status: 'INFO'
         },
         ...prev
       ]);
 
       if (targetSerial) {
-        if (lastReadMeterData?.isDemo) {
-          // DEMO PRINT: DO NOT SAVE TO DATABASE!
-          setPrintLogs(prev => [
-            {
-              id: Date.now(),
-              time: nowTime,
-              msg: `[DEMO COMPLETE] Demo meter (S/N: ${targetSerial}) laser marking test completed. Demo data was NOT saved to database.`,
-              status: 'SUCCESS'
-            },
-            ...prev
-          ]);
-
-          showSuccessAlert(
-            'Demo Laser Test Complete',
-            'Laser communication stopped.\n\n(Demo Mode: Serial communication stopped. Demo data was NOT saved to the database.)'
-          );
-        } else {
-          // REAL METER: Update print status in PostgreSQL DB and increment completed quantity
-          const res = await stage09Service.printMeter({
+        // REAL METER: Update print status in PostgreSQL DB and increment completed quantity
+        const res = await stage09Service.printMeter({
             id: targetRecordId,
             work_id: activeForm?.form_id || activeFormId,
             stage_id: dynamicStageId,
             meter_serial_no: targetSerial,
             imei_no: lastReadMeterData?.imeiNo || currentConfig.imei || null,
             nic_sr_no: lastReadMeterData?.nicSrNo || currentConfig.nicsrno || null,
+            mm_yyyy: lastReadMeterData?.mmYyyy || lastReadMeterData?.mm_yyyy || currentConfig.mmYyyy || null,
             port: targetLaserPort,
             laser_port: targetLaserPort,
             laser_source: laserStatus.source || 'server',
@@ -3675,7 +3559,6 @@ export default function MeterBodyPrintConsole({
           } else {
             if (!silentAlerts) showErrorAlert('Laser Print Update Failed', res?.message || 'Could not update print record.');
           }
-        }
       } else {
         if (!silentAlerts) {
           showSuccessAlert(
@@ -3690,19 +3573,21 @@ export default function MeterBodyPrintConsole({
     } finally {
       setIsPrinting(false);
       setIsLaserActive(false);
-      // ALWAYS clear Serial No, IMEI No, and NIC Sr. No when stop laser is clicked or print is finished
+      // ALWAYS clear Serial No, IMEI No, NIC Sr. No, and MM/YYYY when stop laser is clicked or print is finished
       setCurrentConfig(prev => ({
         ...prev,
         recordId: null,
         serialNo: '',
         imei: '',
         deviceNo: '',
-        nicsrno: ''
+        nicsrno: '',
+        mmYyyy: '',
+        mfgDate: ''
       }));
       setLastReadMeterData(null);
       laserWebSerialService.setActiveMeter(null);
       setReadMeterStatusMsg(null);
-      setLaserQueryStatus({ f1: false, f2: false, f3: false });
+      setLaserQueryStatus({ meter_serial: false, imei_no: false, nic_sr_no: false, mm_yyyy: false });
     }
   };
 
@@ -3717,6 +3602,7 @@ export default function MeterBodyPrintConsole({
   // PCB Port Automation: Wait for Cycle Start when all 3 ports connect; run STATUS_REQUEST only after Cycle Start
   useEffect(() => {
     if (!pcbStatus.connected) {
+      clearPcbStopTimer();
       clearPcbReadRetryTimer();
       if (pcbWaitTimerRef.current) {
         clearInterval(pcbWaitTimerRef.current);
@@ -3736,7 +3622,22 @@ export default function MeterBodyPrintConsole({
     }
 
     if (pcbFlowStateRef.current === 'DISCONNECTED' || pcbFlowStateRef.current === 'WAITING_PORTS') {
-      setPcbFlowState('READY_TO_START');
+      const wasCycleActive = (() => {
+        try { return localStorage.getItem('stage9_pcb_cycle_active') === 'true'; } catch (_) { return false; }
+      })();
+      if (wasCycleActive) {
+        if (pcbPhysicalDisconnectRef.current) {
+          pcbPhysicalDisconnectRef.current = false;
+          pcbFlowStateRef.current = 'INIT_STATUS';
+          setPcbFlowState('INIT_STATUS');
+          pcbWebSerialService.sendCommand('CYCLE_START').catch(() => { });
+        } else {
+          pcbFlowStateRef.current = 'WAIT_READY';
+          setPcbFlowState('WAIT_READY');
+        }
+      } else {
+        setPcbFlowState('READY_TO_START');
+      }
     }
   }, [pcbStatus.connected, opticalStatus.connected, laserStatus.connected]);
 
@@ -3773,6 +3674,7 @@ export default function MeterBodyPrintConsole({
 
     const unsubStatus = pcbWebSerialService.onStatus((st) => {
       if (!st.connected && pcbStatusRef.current.connected) {
+        pcbPhysicalDisconnectRef.current = true;
         clearPcbReadRetryTimer();
         if (pcbWaitTimerRef.current) {
           clearInterval(pcbWaitTimerRef.current);
@@ -3798,6 +3700,7 @@ export default function MeterBodyPrintConsole({
       const state = pcbFlowStateRef.current;
 
       if (upper === 'CONTROLLER_RESET') {
+        clearPcbStopTimer();
         clearPcbReadRetryTimer();
         if (pcbWaitTimerRef.current) {
           clearInterval(pcbWaitTimerRef.current);
@@ -3806,6 +3709,7 @@ export default function MeterBodyPrintConsole({
         setPcbWaitSeconds(0);
         setPcbControllerAck(false);
         const allConnected = Boolean(pcbStatusRef.current.connected && opticalStatusRef.current.connected && laserStatusRef.current.connected);
+        try { localStorage.removeItem('stage9_pcb_cycle_active'); } catch (_) { }
         setPcbFlowState(allConnected ? 'READY_TO_START' : 'WAITING_PORTS');
         setPrintLogs(prev => [
           { id: Date.now() + Math.random(), time: nowStr, msg: '[PCB CYCLE] Received "CONTROLLER_RESET". Cycle Start enabled.', status: 'SUCCESS' },
@@ -3993,6 +3897,7 @@ export default function MeterBodyPrintConsole({
       unsubLog();
       unsubStatus();
       unsubMsg();
+      clearPcbStopTimer();
       clearPcbReadRetryTimer();
       if (pcbWaitTimerRef.current) {
         clearInterval(pcbWaitTimerRef.current);
@@ -4033,11 +3938,13 @@ export default function MeterBodyPrintConsole({
       serialNo: '',
       imei: '',
       deviceNo: '',
-      nicsrno: ''
+      nicsrno: '',
+      mmYyyy: '',
+      mfgDate: ''
     }));
     setLastReadMeterData(null);
     laserWebSerialService.setActiveMeter(null);
-    setLaserQueryStatus({ f1: false, f2: false, f3: false });
+    setLaserQueryStatus({ meter_serial: false, imei_no: false, nic_sr_no: false, mm_yyyy: false });
     setReadMeterStatusMsg({
       text: '⚠️ Aborting cycle — waiting for "ABORTED" from PCB...',
       time: new Date().toLocaleTimeString(),
@@ -4061,6 +3968,8 @@ export default function MeterBodyPrintConsole({
     if (!pcbStatusRef.current.connected || !opticalStatusRef.current.connected || !laserStatusRef.current.connected) {
       return;
     }
+    clearPcbStopTimer();
+    pcbPhysicalDisconnectRef.current = false;
     setShowTerminal(true);
     setPcbWaitSeconds(0);
     setPcbControllerAck(false);
@@ -4076,6 +3985,7 @@ export default function MeterBodyPrintConsole({
         ...prev
       ]);
     }
+    try { localStorage.setItem('stage9_pcb_cycle_active', 'true'); } catch (_) { }
     pcbFlowStateRef.current = 'INIT_STATUS';
     setPcbFlowState('INIT_STATUS');
   };
@@ -4105,13 +4015,32 @@ export default function MeterBodyPrintConsole({
 
     setPcbWaitSeconds(0);
     setPcbControllerAck(false);
+    try { localStorage.removeItem('stage9_pcb_cycle_active'); } catch (_) { }
+    clearPcbStopTimer();
+    pcbPhysicalDisconnectRef.current = false;
     pcbFlowStateRef.current = 'STOPPING';
     setPcbFlowState('STOPPING');
     setPrintLogs(prev => [
-      { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB CYCLE] Operator clicked Cycle Stop. Sending "CYCLE_STOP" & waiting for "CONTROLLER_RESET"...', status: 'WARNING' },
+      { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB CYCLE] Operator clicked Cycle Stop. Sending "CYCLE_STOP" & waiting up to 5s for "CONTROLLER_RESET"...', status: 'WARNING' },
       ...prev
     ]);
+    pcbStopTimerRef.current = setTimeout(() => {
+      pcbStopTimerRef.current = null;
+      if (pcbFlowStateRef.current === 'STOPPING') {
+        const allConnected = Boolean(pcbStatusRef.current.connected && opticalStatusRef.current.connected && laserStatusRef.current.connected);
+        const nextState = !pcbStatusRef.current.connected
+          ? 'DISCONNECTED'
+          : (allConnected ? 'READY_TO_START' : 'WAITING_PORTS');
+        pcbFlowStateRef.current = nextState;
+        setPcbFlowState(nextState);
+        setPrintLogs(prev => [
+          { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: '[PCB CYCLE] Cycle Stop 5s timeout reached. Cycle Start is now enabled.', status: 'INFO' },
+          ...prev
+        ]);
+      }
+    }, 5000);
     await pcbWebSerialService.sendCommand('CYCLE_STOP').catch((err) => {
+      clearPcbStopTimer();
       setPrintLogs(prev => [
         { id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: `[PCB ERROR] Failed to send CYCLE_STOP: ${err.message}`, status: 'ERROR' },
         ...prev
@@ -5149,7 +5078,7 @@ export default function MeterBodyPrintConsole({
                         <span className="text-muted">IMEI No:</span> <strong className="text-dark">{currentConfig.imei || '-'}</strong>
                       </div>
                       <div className="col-6">
-                        <span className="text-muted">MM/YYYY:</span> <strong className="text-dark">{activeWorkForm?.month_year || currentConfig.mfgDate || '-'}</strong>
+                        <span className="text-muted">MM/YYYY:</span> <strong className="text-dark">{currentConfig.mmYyyy || lastReadMeterData?.mmYyyy || '-'}</strong>
                       </div>
                       <div className="col-6">
                         <span className="text-muted">NIC Sr.No:</span>{' '}
@@ -5159,17 +5088,10 @@ export default function MeterBodyPrintConsole({
                       </div>
                     </div>
 
-                    {lastReadMeterData?.isDemo && (
-                      <div className="mb-2 p-1.5 px-2 bg-info-subtle text-info-emphasis rounded text-2xs fw-bold d-flex align-items-center gap-1 border border-info-subtle">
-                        <i className="ti ti-test-pipe fs-6"></i>
-                        <span>DEMO MODE &mdash; Meter details loaded for laser testing (Will NOT be saved to database)</span>
-                      </div>
-                    )}
-
-                    {lastReadMeterData?.savedToDb === false && !lastReadMeterData?.isDemo && (
+                    {lastReadMeterData?.savedToDb === false && (
                       <div className="mb-2 p-1.5 px-2 bg-danger-subtle text-danger rounded text-2xs fw-bold d-flex align-items-center gap-1 border border-danger-subtle">
                         <i className="ti ti-alert-circle fs-6"></i>
-                        <span>NOT SAVED TO DB (Missing from meter: {lastReadMeterData.missingFields?.join(', ') || 'Serial No, IMEI No, or NIC Sr.No'})</span>
+                        <span>NOT SAVED TO DB (Missing from meter: {lastReadMeterData.missingFields?.join(', ') || 'Serial No, IMEI No, NIC Sr.No, or MM/YYYY'})</span>
                       </div>
                     )}
 
@@ -5230,53 +5152,43 @@ export default function MeterBodyPrintConsole({
                           </button>
                         )}
 
-                        {/* Read Meter Button (Disabled when reading, when all 3 data are verified for print, or when incomplete read needs Reset) */}
-                        <button
-                          type="button"
-                          className="btn btn-success px-3.5 py-2 fw-bold shadow-sm d-inline-flex align-items-center gap-2 text-nowrap"
-                          onClick={handleReadMeterOptical}
-                          disabled={isReadMeterDisabled || isLaserActive}
-                          title={
-                            !opticalStatus.connected
-                              ? 'Optical cable is disconnected. Please connect USB Optical Cable in Device Manager to enable.'
-                              : (!activeFormId || activeFormId === 'UNASSIGNED')
-                                ? 'Please select a Work ID first'
-                                : hasValidMeterData
-                                  ? 'All 3 meter numbers verified and saved to database. Ready for Laser Print.'
-                                  : isIncompleteRead
-                                    ? 'Meter read was incomplete. Click Reset to clear old data before reading again.'
-                                    : `Read meter details via Optical Probe DLMS (${opticalStatus.friendlyName || selectedOpticalPort || opticalStatus.port})`
-                          }
-                        >
-                          <i className={`ti ${isReadingOptical ? 'ti-loader spin' : 'ti-scan'} fs-5`}></i>
-                          <span>{isReadingOptical ? 'Reading...' : 'Read Meter'}</span>
-                        </button>
+                        {/* Read Meter Button (Hidden when Laser is active; disabled when reading, when all fields are verified for print, or when incomplete read needs Reset) */}
+                        {!isLaserActive && (
+                          <button
+                            type="button"
+                            className="btn btn-success px-3.5 py-2 fw-bold shadow-sm d-inline-flex align-items-center gap-2 text-nowrap"
+                            onClick={handleReadMeterOptical}
+                            disabled={isReadMeterDisabled || isLaserActive}
+                            title={
+                              !opticalStatus.connected
+                                ? 'Optical cable is disconnected. Please connect USB Optical Cable in Device Manager to enable.'
+                                : (!activeFormId || activeFormId === 'UNASSIGNED')
+                                  ? 'Please select a Work ID first'
+                                  : hasValidMeterData
+                                    ? 'All 3 meter numbers verified and saved to database. Ready for Laser Print.'
+                                    : isIncompleteRead
+                                      ? 'Meter read was incomplete. Click Reset to clear old data before reading again.'
+                                      : `Read meter details via Optical Probe DLMS (${opticalStatus.friendlyName || selectedOpticalPort || opticalStatus.port})`
+                            }
+                          >
+                            <i className={`ti ${isReadingOptical ? 'ti-loader spin' : 'ti-scan'} fs-5`}></i>
+                            <span>{isReadingOptical ? 'Reading...' : 'Read Meter'}</span>
+                          </button>
+                        )}
 
-                        {/* Demo Read Meter Button (Manual Type S/N, IMEI, NIC for Laser Print) */}
-                        <button
-                          type="button"
-                          className="btn btn-outline-success px-3 py-2 fw-bold shadow-sm d-inline-flex align-items-center gap-2 text-nowrap"
-                          onClick={handleDemoReadMeter}
-                          disabled={isReadingOptical || isPrinting || isLaserActive || !activeFormId || activeFormId === 'UNASSIGNED'}
-                          title="Manually enter Meter Serial, IMEI, and NIC Serial for testing/demo"
-                        >
-                          <i className="ti ti-keyboard fs-5"></i>
-                          <span>Demo Read Meter</span>
-                        </button>
-
-                        {/* Laser Print & Stop Laser Toggle */}
+                        {/* Laser Print & Stop Laser Toggle (hidden until Read Meter succeeds or Laser is active) */}
                         {isLaserActive ? (
                           <button
                             type="button"
                             className="btn btn-danger px-3.5 py-2 fw-bold shadow-sm d-inline-flex align-items-center gap-2 text-nowrap"
-                            onClick={handleStopLaserPrint}
-                            disabled={isPrinting}
-                            title="Stop serial communication with Laser Machine"
+                            disabled
+                            style={{ pointerEvents: 'none' }}
+                            title="Laser communication active (stops automatically on PRINT_COMPLETED)"
                           >
                             <i className={`ti ${isPrinting ? 'ti-loader spin' : 'ti-player-stop-filled'} fs-5`}></i>
                             <span>{isPrinting ? 'Stopping Laser...' : 'Stop Laser'}</span>
                           </button>
-                        ) : (
+                        ) : hasValidMeterData ? (
                           <button
                             type="button"
                             className="btn btn-primary px-3.5 py-2 fw-bold shadow-sm d-inline-flex align-items-center gap-2 text-nowrap"
@@ -5295,7 +5207,7 @@ export default function MeterBodyPrintConsole({
                               !laserStatus.connected
                                 ? 'Laser Machine serial COM port is disconnected. Please connect Laser Port above to enable.'
                                 : !opticalStatus.connected && !lastReadMeterData
-                                  ? 'Optical cable is disconnected. Please connect USB Optical Cable or use Demo Read Meter to enable.'
+                                  ? 'Optical cable is disconnected. Please connect USB Optical Cable to enable.'
                                   : (!activeFormId || activeFormId === 'UNASSIGNED')
                                     ? 'Please assign a Work ID to Stage first'
                                     : (!activeWorkForm?.assigned_operator_id && !isSupervisor && !isQC && !isAdmin)
@@ -5303,18 +5215,18 @@ export default function MeterBodyPrintConsole({
                                       : isMeterAlreadyPrinted
                                         ? 'Laser Print Disabled: This meter has already been laser printed.'
                                         : !hasAllThreeNumbers
-                                          ? 'Cannot Print: All 3 numbers (Serial No, IMEI No, NIC Sr. No) are required before laser printing.'
-                                          : (!lastReadMeterData?.isDemo && (lastReadMeterData?.savedToDb === false || !lastReadMeterData?.recordId))
+                                          ? 'Cannot Print: All 4 fields (Serial No, IMEI No, NIC Sr. No, MM/YYYY) are required before laser printing.'
+                                          : (lastReadMeterData?.savedToDb === false || !lastReadMeterData?.recordId)
                                             ? 'Cannot Print: Meter data was NOT saved to database due to missing meter fields.'
                                             : !hasValidMeterData
-                                              ? 'Please read meter using "Read Meter" or "Demo Read Meter" first to enable Laser Print'
+                                              ? 'Please read meter using "Read Meter" first to enable Laser Print'
                                               : 'Execute Laser Print via Laser Machine Serial COM'
                             }
                           >
                             <i className={`ti ${isPrinting ? 'ti-loader spin' : 'ti-flame'} fs-5`}></i>
                             <span>Laser Print</span>
                           </button>
-                        )}
+                        ) : null}
 
                         {/* Abort Button (Right of Laser Print) */}
                         <button
@@ -5371,14 +5283,17 @@ export default function MeterBodyPrintConsole({
                         <span className="small text-muted">Listening for Laser Machine requests (9600 8N1) &bull;</span>
                       </div>
                       <div className="d-flex align-items-center gap-2 flex-wrap">
-                        <span className={`badge px-2 py-1 font-mono ${laserQueryStatus.f3 ? 'bg-success text-white' : 'bg-secondary text-white'}`}>
-                          {laserQueryStatus.f3 ? '✓ F3 (Serial) Sent' : 'F3 (Serial): Waiting...'}
+                        <span className={`badge px-2 py-1 font-mono ${laserQueryStatus.meter_serial ? 'bg-success text-white' : 'bg-secondary text-white'}`}>
+                          {laserQueryStatus.meter_serial ? '✓ meter_serial Sent' : 'meter_serial: Waiting...'}
                         </span>
-                        <span className={`badge px-2 py-1 font-mono ${laserQueryStatus.f1 ? 'bg-success text-white' : 'bg-secondary text-white'}`}>
-                          {laserQueryStatus.f1 ? '✓ F1 (IMEI) Sent' : 'F1 (IMEI): Waiting...'}
+                        <span className={`badge px-2 py-1 font-mono ${laserQueryStatus.imei_no ? 'bg-success text-white' : 'bg-secondary text-white'}`}>
+                          {laserQueryStatus.imei_no ? '✓ imei_no Sent' : 'imei_no: Waiting...'}
                         </span>
-                        <span className={`badge px-2 py-1 font-mono ${laserQueryStatus.f2 ? 'bg-success text-white' : 'bg-secondary text-white'}`}>
-                          {laserQueryStatus.f2 ? '✓ F2 (NIC) Sent' : 'F2 (NIC): Waiting...'}
+                        <span className={`badge px-2 py-1 font-mono ${laserQueryStatus.nic_sr_no ? 'bg-success text-white' : 'bg-secondary text-white'}`}>
+                          {laserQueryStatus.nic_sr_no ? '✓ nic_sr_no Sent' : 'nic_sr_no: Waiting...'}
+                        </span>
+                        <span className={`badge px-2 py-1 font-mono ${laserQueryStatus.mm_yyyy ? 'bg-success text-white' : 'bg-secondary text-white'}`}>
+                          {laserQueryStatus.mm_yyyy ? '✓ mm_yyyy Sent' : 'mm_yyyy: Waiting...'}
                         </span>
                       </div>
                       <div className="small text-danger fw-semibold">
@@ -5512,16 +5427,6 @@ export default function MeterBodyPrintConsole({
                   >
                     <i className={`ti ${isReadingOptical ? 'ti-loader spin' : 'ti-scan'}`}></i>
                     <span>{isReadingOptical ? 'Reading...' : 'Read Meter'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-success fw-bold d-inline-flex align-items-center gap-1.5"
-                    onClick={handleDemoReadMeter}
-                    disabled={isReadingOptical || isPrinting || !activeFormId || activeFormId === 'UNASSIGNED'}
-                    title="Manually enter Meter Serial, IMEI, and NIC Serial for testing/demo"
-                  >
-                    <i className="ti ti-keyboard"></i>
-                    <span>Demo Read Meter</span>
                   </button>
                 </div>
               </div>

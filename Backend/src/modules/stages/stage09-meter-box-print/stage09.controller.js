@@ -141,6 +141,7 @@ const Stage09Controller = {
         imei_no,
         nic_sr_no,
         nic_no,
+        mm_yyyy,
         operator_id,
         operator_name,
         user_role,
@@ -166,6 +167,7 @@ const Stage09Controller = {
         device_no,
         imei_no,
         nic_sr_no: effectiveNicSr,
+        mm_yyyy,
         operator_id: effectiveOperator,
         operator_name: effectiveOperatorName,
         user_role: effectiveUserRole,
@@ -211,12 +213,13 @@ const Stage09Controller = {
   async updateMeter(req, res, next) {
     try {
       const { id } = req.params;
-      const { meter_serial_no, imei_no, nic_sr_no, device_no, operator_id, operator_name, user_role, work_id, stage_id } = req.body || {};
+      const { meter_serial_no, imei_no, nic_sr_no, device_no, mm_yyyy, operator_id, operator_name, user_role, work_id, stage_id } = req.body || {};
       const result = await Stage09Service.updateMeterRecordInDb(id, {
         meter_serial_no,
         imei_no,
         nic_sr_no,
         device_no,
+        mm_yyyy,
         operator_id,
         operator_name,
         user_role,
@@ -365,11 +368,12 @@ const Stage09Controller = {
 
   async startLaserSession(req, res, next) {
     try {
-      const { meter_serial_no, imei_no, nic_sr_no, port, channels, stage_id } = req.body || {};
+      const { meter_serial_no, imei_no, nic_sr_no, mm_yyyy, port, channels, stage_id } = req.body || {};
       const result = await Stage09Service.startLaserSession({
         meter_serial_no,
         imei_no,
         nic_sr_no,
+        mm_yyyy,
         port,
         channels,
         stage_id
@@ -483,7 +487,7 @@ const Stage09Controller = {
 
   async printMeter(req, res, next) {
     try {
-      const { id, work_id, stage_id, meter_serial_no, imei_no, nic_sr_no, port, laser_port, laser_source, client_webserial, already_transmitted, alreadyTransmitted, operator_id, operator_name, user_role, tunnel_id, tunnelId, device_id, deviceId } = req.body || {};
+      const { id, work_id, stage_id, meter_serial_no, imei_no, nic_sr_no, mm_yyyy, port, laser_port, laser_source, client_webserial, already_transmitted, alreadyTransmitted, operator_id, operator_name, user_role, tunnel_id, tunnelId, device_id, deviceId } = req.body || {};
       const effectiveOperator = operator_id || req.user?.employee_id || req.user?.name || 'OPERATOR';
       const effectiveOperatorName = operator_name || req.user?.name || req.user?.user_name || null;
       const effectiveUserRole = user_role || req.user?.role || null;
@@ -494,6 +498,7 @@ const Stage09Controller = {
         meter_serial_no,
         imei_no,
         nic_sr_no,
+        mm_yyyy,
         port: laser_port || port,
         laser_source: laser_source || (client_webserial ? 'client_webserial' : 'server'),
         client_webserial: Boolean(client_webserial),

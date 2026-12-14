@@ -327,10 +327,11 @@ class LaserSerialService {
       meter_serial_no: String(meterData.meter_serial_no || meterData.serialNo || '').trim(),
       imei_no: String(meterData.imei_no || meterData.imei || '').trim(),
       nic_sr_no: String(meterData.nic_sr_no || meterData.nicsrno || '').trim(),
+      mm_yyyy: String(meterData.mm_yyyy || meterData.mmYyyy || '').trim(),
       id: meterData.id || meterData.recordId || null,
       work_id: meterData.work_id || meterData.form_id || null
     };
-    logger.info(`[LaserSerialService] Active meter set: Serial=${this.activeMeterData.meter_serial_no}, IMEI=${this.activeMeterData.imei_no}, NIC=${this.activeMeterData.nic_sr_no}`);
+    logger.info(`[LaserSerialService] Active meter set: Serial=${this.activeMeterData.meter_serial_no}, IMEI=${this.activeMeterData.imei_no}, NIC=${this.activeMeterData.nic_sr_no}, MM/YYYY=${this.activeMeterData.mm_yyyy}`);
   }
 
   /**
@@ -338,13 +339,14 @@ class LaserSerialService {
    * Sets isLaserActive = true and waits for Laser Machine requests over serial port.
    * Supports both:
    * - Stage 4: 8-Channel queries (ch1_imei, ch1_nic_sr_no, ..., ch8_imei, ch8_nic_sr_no)
-   * - Stage 9: Single-meter queries (F1, F2, F3)
+   * - Stage 9: Single-meter queries (meter_serial, imei_no, nic_sr_no, mm_yyyy)
    * Does NOT send data immediately upon starting. Only responds when Laser Machine asks.
    */
   async startLaserSession({
     meter_serial_no,
     imei_no,
     nic_sr_no,
+    mm_yyyy,
     channels,
     stage_id = 9,
     port = null
@@ -407,14 +409,15 @@ class LaserSerialService {
     const cleanSerial = String(meter_serial_no || this.activeMeterData?.meter_serial_no || '').trim();
     const cleanImei = String(imei_no || this.activeMeterData?.imei_no || '').trim();
     const cleanNic = String(nic_sr_no || this.activeMeterData?.nic_sr_no || '').trim();
+    const cleanMmYyyy = String(mm_yyyy || this.activeMeterData?.mm_yyyy || '').trim();
 
-    if (!cleanSerial || !cleanImei || !cleanNic) {
-      throw new Error(`Cannot start Laser Print: Missing required parameters (Serial: '${cleanSerial}', IMEI: '${cleanImei}', NIC: '${cleanNic}').`);
+    if (!cleanSerial || !cleanImei || !cleanNic || !cleanMmYyyy) {
+      throw new Error(`Cannot start Laser Print: Missing required parameters (Serial: '${cleanSerial}', IMEI: '${cleanImei}', NIC: '${cleanNic}', MM/YYYY: '${cleanMmYyyy}').`);
     }
 
     this.isLaserActive = true;
 
-    addLog(`Laser Print session armed on ${this.activePortPath} @ 9600 8N1. Waiting for Laser Machine requests (F1/F2/F3)...`, 'INFO');
+    addLog(`Laser Print session armed on ${this.activePortPath} @ 9600 8N1. Waiting for Laser Machine requests (meter_serial / imei_no / nic_sr_no / mm_yyyy)...`, 'INFO');
 
     this.activePrintSession = {
       mode: 'single_meter',
@@ -422,7 +425,8 @@ class LaserSerialService {
       meter_serial_no: cleanSerial,
       imei_no: cleanImei,
       nic_sr_no: cleanNic,
-      sent: { f1: false, f2: false, f3: false },
+      mm_yyyy: cleanMmYyyy,
+      sent: { meter_serial: false, imei_no: false, nic_sr_no: false, mm_yyyy: false },
       logs,
       addLog,
       startTime: Date.now()
@@ -437,7 +441,7 @@ class LaserSerialService {
       success: true,
       isLaserActive: true,
       port: this.activePortPath,
-      message: 'Laser session started. Waiting for Laser Machine requests (F1, F2, F3)...',
+      message: 'Laser session started. Waiting for Laser Machine requests (meter_serial, imei_no, nic_sr_no, mm_yyyy)...',
       logs
     };
   }
@@ -449,7 +453,7 @@ class LaserSerialService {
   stopLaserSession() {
     this.isLaserActive = false;
     const session = this.activePrintSession;
-    const sent = session ? { ...session.sent } : { f1: false, f2: false, f3: false };
+    const sent = session ? { ...session.sent } : { meter_serial: false, imei_no: false, nic_sr_no: false, mm_yyyy: false };
     const logs = session?.logs ? [...session.logs] : [];
 
     if (session && session.addLog) {
@@ -477,23 +481,25 @@ class LaserSerialService {
       connected: Boolean(this.activePort && this.activePort.isOpen),
       port: this.activePortPath,
       isLaserActive: this.isLaserActive,
-      sent: this.activePrintSession?.sent || { f1: false, f2: false, f3: false },
+      sent: this.activePrintSession?.sent || { meter_serial: false, imei_no: false, nic_sr_no: false, mm_yyyy: false },
       logs: this.activePrintSession?.logs || []
     };
   }
 
   /**
    * Execute Laser Print session:
-   * Waits for Laser Machine to send F3, F2, F1 requests and responds with:
-   * F3 -> meter_serial_no<CR>
-   * F2 -> nic_sr_no<CR>
-   * F1 -> imei_no<CR>
-   * When all 3 fields are fulfilled, resolves the session.
+   * Waits for Laser Machine to send meter_serial, imei_no, nic_sr_no, mm_yyyy requests and responds with:
+   * meter_serial -> meter_serial_no<CR>
+   * imei_no      -> imei_no<CR>
+   * nic_sr_no    -> nic_sr_no<CR>
+   * mm_yyyy      -> mm_yyyy<CR>
+   * When all 4 fields are fulfilled, resolves the session.
    */
   async executeLaserPrint({
     meter_serial_no,
     imei_no,
     nic_sr_no,
+    mm_yyyy,
     port = null,
     timeoutMs = 30000
   }) {
@@ -513,9 +519,10 @@ class LaserSerialService {
     const cleanSerial = String(meter_serial_no || '').trim();
     const cleanImei = String(imei_no || '').trim();
     const cleanNic = String(nic_sr_no || '').trim();
+    const cleanMmYyyy = String(mm_yyyy || '').trim();
 
-    if (!cleanSerial || !cleanImei || !cleanNic) {
-      throw new Error(`Cannot execute Laser Print: Missing required parameters (Serial: '${cleanSerial}', IMEI: '${cleanImei}', NIC: '${cleanNic}').`);
+    if (!cleanSerial || !cleanImei || !cleanNic || !cleanMmYyyy) {
+      throw new Error(`Cannot execute Laser Print: Missing required parameters (Serial: '${cleanSerial}', IMEI: '${cleanImei}', NIC: '${cleanNic}', MM/YYYY: '${cleanMmYyyy}').`);
     }
 
     // Cancel any previous session
@@ -541,13 +548,14 @@ class LaserSerialService {
         logger.info(`[LaserSerialService] ${msg}`);
       };
 
-      addLog(`Laser Print session armed on ${this.activePortPath} @ 9600 8N1. Waiting for Laser Machine requests (F1/F2/F3)...`, 'INFO');
+      addLog(`Laser Print session armed on ${this.activePortPath} @ 9600 8N1. Waiting for Laser Machine requests (meter_serial / imei_no / nic_sr_no / mm_yyyy)...`, 'INFO');
 
       const session = {
         meter_serial_no: cleanSerial,
         imei_no: cleanImei,
         nic_sr_no: cleanNic,
-        sent: { f1: false, f2: false, f3: false },
+        mm_yyyy: cleanMmYyyy,
+        sent: { meter_serial: false, imei_no: false, nic_sr_no: false, mm_yyyy: false },
         logs,
         addLog,
         resolve: null,
@@ -571,9 +579,10 @@ class LaserSerialService {
       session.timer = setTimeout(() => {
         this.activePrintSession = null;
         const missing = [];
-        if (!session.sent.f1) missing.push('F1 (IMEI)');
-        if (!session.sent.f2) missing.push('F2 (NIC)');
-        if (!session.sent.f3) missing.push('F3 (Serial)');
+        if (!session.sent.meter_serial) missing.push('meter_serial (Serial No)');
+        if (!session.sent.imei_no) missing.push('imei_no (IMEI No)');
+        if (!session.sent.nic_sr_no) missing.push('nic_sr_no (NIC Sr.No)');
+        if (!session.sent.mm_yyyy) missing.push('mm_yyyy (MM/YYYY)');
         const timeoutMsg = `Laser marking timed out (${timeoutMs / 1000}s). Missing requests from laser machine: ${missing.join(', ')}. Please verify laser machine trigger and connection.`;
         addLog(`[TIMEOUT] ${timeoutMsg}`, 'ERROR');
         reject(new Error(timeoutMsg));
@@ -611,7 +620,7 @@ class LaserSerialService {
    * ONLY responds when isLaserActive is true!
    * Supports:
    * - Stage 4 multi-channel: ch1_imei, ch1_nic_sr_no, etc.
-   * - Stage 9 single-meter: F1, F2, F3
+   * - Stage 9 single-meter: meter_serial, imei_no, nic_sr_no, mm_yyyy
    */
   evaluateBufferAndRespond() {
     // When laser is not active, do not send any data!
@@ -668,29 +677,30 @@ class LaserSerialService {
       return;
     }
 
-    // B. Single-meter Stage 9 mode (F3, F2, F1)
-    // Check for F3 (Meter Serial No)
-    // Matches 'F3', 'f3' in incoming stream
-    while (/F3/i.test(this.rxBuffer)) {
-      this.rxBuffer = this.rxBuffer.replace(/F3/i, '');
-      this.sendResponse('F3', session.meter_serial_no, session);
+    // B. Single-meter Stage 9 mode (meter_serial, imei_no, nic_sr_no, mm_yyyy)
+    while (/meter_serial/i.test(this.rxBuffer)) {
+      this.rxBuffer = this.rxBuffer.replace(/meter_serial/i, '');
+      this.sendResponse('meter_serial', session.meter_serial_no, session, 'Meter Serial No');
     }
 
-    // Check for F2 (NIC Serial No)
-    while (/F2/i.test(this.rxBuffer)) {
-      this.rxBuffer = this.rxBuffer.replace(/F2/i, '');
-      this.sendResponse('F2', session.nic_sr_no, session);
+    while (/imei_no/i.test(this.rxBuffer)) {
+      this.rxBuffer = this.rxBuffer.replace(/imei_no/i, '');
+      this.sendResponse('imei_no', session.imei_no, session, 'IMEI No');
     }
 
-    // Check for F1 (IMEI No)
-    while (/F1/i.test(this.rxBuffer)) {
-      this.rxBuffer = this.rxBuffer.replace(/F1/i, '');
-      this.sendResponse('F1', session.imei_no, session);
+    while (/nic_sr_no/i.test(this.rxBuffer)) {
+      this.rxBuffer = this.rxBuffer.replace(/nic_sr_no/i, '');
+      this.sendResponse('nic_sr_no', session.nic_sr_no, session, 'NIC Serial No');
+    }
+
+    while (/mm_yyyy/i.test(this.rxBuffer)) {
+      this.rxBuffer = this.rxBuffer.replace(/mm_yyyy/i, '');
+      this.sendResponse('mm_yyyy', session.mm_yyyy, session, 'MM/YYYY');
     }
 
     // Prevent buffer overflow
-    if (this.rxBuffer.length > 60) {
-      this.rxBuffer = this.rxBuffer.slice(-20);
+    if (this.rxBuffer.length > 80) {
+      this.rxBuffer = this.rxBuffer.slice(-30);
     }
   }
 
@@ -714,21 +724,33 @@ class LaserSerialService {
       }
     }
 
-    const fieldName = customFieldName || (fieldKey === 'F1' ? 'IMEI No' : fieldKey === 'F2' ? 'NIC Serial No' : 'Meter Serial No');
+    const fieldLabelMap = {
+      meter_serial: 'Meter Serial No',
+      imei_no: 'IMEI No',
+      nic_sr_no: 'NIC Serial No',
+      mm_yyyy: 'MM/YYYY'
+    };
+    const fieldName = customFieldName || fieldLabelMap[fieldKey] || fieldKey;
 
     if (session.addLog) {
       session.addLog(`[LASER RX] - ${fieldKey} (${fieldName} requested)`, 'INFO');
       session.addLog(`[LASER TX] - ${cleanVal}<CR>`, 'SUCCESS');
     }
 
-    if (fieldKey === 'F1') session.sent.f1 = true;
-    if (fieldKey === 'F2') session.sent.f2 = true;
-    if (fieldKey === 'F3') session.sent.f3 = true;
+    if (session.sent && Object.prototype.hasOwnProperty.call(session.sent, fieldKey)) {
+      session.sent[fieldKey] = true;
+    }
 
-    // If active print session and all 3 numbers have been sent, complete print!
-    if (this.activePrintSession && session.sent.f1 && session.sent.f2 && session.sent.f3) {
+    // If active print session and all 4 parameters have been sent, complete print!
+    if (
+      this.activePrintSession &&
+      session.sent.meter_serial &&
+      session.sent.imei_no &&
+      session.sent.nic_sr_no &&
+      session.sent.mm_yyyy
+    ) {
       if (session.addLog) {
-        session.addLog('[LASER PRINT COMPLETE] All fields (F1, F2, F3) sent to Laser Machine. Updating database...', 'SUCCESS');
+        session.addLog('[LASER PRINT COMPLETE] All fields (meter_serial, imei_no, nic_sr_no, mm_yyyy) sent to Laser Machine. Updating database...', 'SUCCESS');
       }
       setTimeout(() => {
         if (session.finish) session.finish();
@@ -749,10 +771,11 @@ class LaserSerialService {
         });
         return { success: true, simulated: 'Stage 4 all channels' };
       }
-      this.handleIncomingData(Buffer.from('F3'));
-      setTimeout(() => this.handleIncomingData(Buffer.from('F2')), 250);
-      setTimeout(() => this.handleIncomingData(Buffer.from('F1')), 500);
-      return { success: true, simulated: ['F3', 'F2', 'F1'] };
+      this.handleIncomingData(Buffer.from('meter_serial'));
+      setTimeout(() => this.handleIncomingData(Buffer.from('imei_no')), 250);
+      setTimeout(() => this.handleIncomingData(Buffer.from('nic_sr_no')), 500);
+      setTimeout(() => this.handleIncomingData(Buffer.from('mm_yyyy')), 750);
+      return { success: true, simulated: ['meter_serial', 'imei_no', 'nic_sr_no', 'mm_yyyy'] };
     }
 
     this.handleIncomingData(Buffer.from(cmd));

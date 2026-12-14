@@ -76,12 +76,20 @@ function extractFromDlmsValue(val) {
     return (val.items || []).map(item => extractFromDlmsValue(item));
   }
 
-  if (val.type === 'integer' || val.type === 'float' || val.type === 'enum') {
+  if (val.type === 'integer' || val.type === 'float' || val.type === 'enum' || val.type === 'uint8' || val.type === 'uint16' || val.type === 'uint32' || val.type === 'int8' || val.type === 'int16' || val.type === 'int32' || val.type === 'unsigned' || val.type === 'long-unsigned') {
     return String(val.value);
   }
 
   if (val.type === 'bcd') {
     return String(val.digits);
+  }
+
+  if (val.type === 'date-time' || val.type === 'date') {
+    return { year: val.year, month: val.month, day: val.day };
+  }
+
+  if (val.value !== undefined && val.value !== null && (typeof val.value === 'number' || typeof val.value === 'string')) {
+    return String(val.value).trim();
   }
 
   return null;
@@ -91,8 +99,8 @@ function extractFromDlmsValue(val) {
  * Helper to read a DLMS Object attribute using Gurux client.getData() + client.getReplyValue()
  * Supports multi-frame / block transfer and AES-GCM encrypted responses automatically.
  */
-async function readDlmsAttribute(client, portInstance, obisCode, attributeIndex = 2, addLog = null, label = '') {
-  const obj = new guruxDlms.DlmsObject(client.getModule(), guruxDlms.ObjectType.DATA, obisCode);
+async function readDlmsAttribute(client, portInstance, obisCode, attributeIndex = 2, addLog = null, label = '', objectType = guruxDlms.ObjectType.DATA) {
+  const obj = new guruxDlms.DlmsObject(client.getModule(), objectType, obisCode);
   try {
     const reqFrames = client.read(obj, attributeIndex);
     let lastReplyValue = null;
@@ -202,9 +210,44 @@ function parseDlmsPdu(buf) {
       return { val: arr, next: cur };
     }
 
-    if (tag === 0x11 || tag === 0x12) { // unsigned or integer
+    if (tag === 0x11 || tag === 0x16) { // unsigned or enum (1 byte)
       const val = buf[pos++];
       return { val, next: pos };
+    }
+
+    if (tag === 0x0F) { // integer (1 byte signed)
+      const val = buf.readInt8(pos);
+      return { val, next: pos + 1 };
+    }
+
+    if (tag === 0x12) { // long-unsigned (2 bytes big-endian)
+      if (pos + 2 <= buf.length) {
+        const val = buf.readUInt16BE(pos);
+        return { val, next: pos + 2 };
+      }
+      return { val: buf[pos++], next: pos };
+    }
+
+    if (tag === 0x10) { // long (2 bytes signed big-endian)
+      if (pos + 2 <= buf.length) {
+        const val = buf.readInt16BE(pos);
+        return { val, next: pos + 2 };
+      }
+      return { val: buf[pos++], next: pos };
+    }
+
+    if (tag === 0x06) { // double-long-unsigned (4 bytes big-endian)
+      if (pos + 4 <= buf.length) {
+        const val = buf.readUInt32BE(pos);
+        return { val, next: pos + 4 };
+      }
+    }
+
+    if (tag === 0x05) { // double-long (4 bytes signed big-endian)
+      if (pos + 4 <= buf.length) {
+        const val = buf.readInt32BE(pos);
+        return { val, next: pos + 4 };
+      }
     }
 
     return { val: buf.slice(pos).toString('hex'), next: buf.length };
@@ -741,6 +784,8 @@ class DlmsOpticalService {
     const obisDeviceNo = env.DLMS_OBIS_DEVICE_NO;
     const obisImei = env.DLMS_OBIS_IMEI;
     const obisNicSr = env.DLMS_OBIS_NIC_SR;
+    const obisMfgMonth = env.DLMS_OBIS_MFG_MONTH;
+    const obisMfgYear = env.DLMS_OBIS_MFG_YEAR;
 
     addLog('Initiating real DLMS optical communication probe sequence...', 'INFO');
 
@@ -823,7 +868,9 @@ class DlmsOpticalService {
     if (effectiveTunnelId) {
       tunnelInstance = getOpticalTunnel(effectiveTunnelId, effectiveDeviceId);
       if (!tunnelInstance || !tunnelInstance.isOpen) {
-        addLog(`Optical tunnel ${effectiveTunnelId} is not active. Checking local server optical port...`, 'WARNING');
+        const tunnelErrMsg = 'Optical WebSerial tunnel is reconnecting (server may have restarted). Please wait 2 seconds or reconnect Optical Port.';
+        addLog(tunnelErrMsg, 'ERROR');
+        throw new Error(tunnelErrMsg);
       }
     }
 
@@ -888,6 +935,8 @@ class DlmsOpticalService {
     let readImeiVal = null;
     let readDeviceVal = null;
     let readNicVal = null;
+    let readMfgMonthVal = null;
+    let readMfgYearVal = null;
 
     try {
       if (tunnelInstance) {
@@ -1100,29 +1149,176 @@ class DlmsOpticalService {
         }
       } catch (e) { }
 
-      // STEP 6b: Fallback to IS 15959 standard OBIS 0.0.96.1.4.255 if NIC is still not read
-      if (!readNicVal) {
+      const parseMfgNumber = (raw, { isYear = false } = {}) => {
+        const candidate = Array.isArray(raw) ? raw.find(x => x !== null && x !== undefined) : raw;
+        if (candidate === null || candidate === undefined) return null;
+        if (typeof candidate === 'number' && !Number.isNaN(candidate)) {
+          return candidate;
+        }
+        if (typeof candidate === 'object') {
+          const val = isYear ? candidate.year : candidate.month;
+          return (typeof val === 'number' && !Number.isNaN(val)) ? val : null;
+        }
+        const cleaned = sanitizeDbText(candidate);
+        if (!cleaned) return null;
+        // Handle 12-byte COSEM date-time hex string (24 hex chars: YYYY at bytes 0-1, MM at byte 2)
+        if (/^[0-9A-Fa-f]{24}$/.test(cleaned)) {
+          const dtYear = parseInt(cleaned.slice(0, 4), 16);
+          const dtMonth = parseInt(cleaned.slice(4, 6), 16);
+          return isYear ? dtYear : dtMonth;
+        }
+        if (/^\d+$/.test(cleaned)) {
+          return parseInt(cleaned, 10);
+        }
+        // Handle binary octet-string returned as hex (e.g. '0C' -> 12, '07EA' -> 2026)
+        if (/^[0-9A-Fa-f]{2,4}$/.test(cleaned)) {
+          const hexNum = parseInt(cleaned, 16);
+          if (!Number.isNaN(hexNum)) {
+            if (!isYear && hexNum >= 1 && hexNum <= 12) return hexNum;
+            if (isYear && ((hexNum >= 2000 && hexNum <= 2099) || (hexNum >= 0 && hexNum <= 99))) return hexNum;
+          }
+        }
+        const digits = cleaned.replace(/\D/g, '');
+        return digits ? parseInt(digits, 10) : null;
+      };
+
+      // STEP 7: Query Month of Manufacture (env.DLMS_OBIS_MFG_MONTH)
+      try {
+        const parsedMonth = await readDlmsAttribute(
+          client,
+          portInstance,
+          obisMfgMonth,
+          2,
+          addLog,
+          'Month of Manufacture'
+        );
+        logger.info(`[DlmsOpticalService] OBIS ${obisMfgMonth} (Month) raw response: ${JSON.stringify(parsedMonth)}`);
+        const monthNum = parseMfgNumber(parsedMonth, { isYear: false });
+        if (monthNum !== null && monthNum >= 1 && monthNum <= 12) {
+          readMfgMonthVal = String(monthNum).padStart(2, '0');
+          addLog(`Month of Manufacture Read: "${readMfgMonthVal}" (OBIS ${obisMfgMonth})`, 'SUCCESS');
+        } else {
+          addLog(`OBIS ${obisMfgMonth} (Month) raw value could not be parsed: ${JSON.stringify(parsedMonth)}`, 'WARNING');
+        }
+      } catch (e) {
+        logger.warn(`[DlmsOpticalService] OBIS ${obisMfgMonth} (Month) read error: ${e.message}`);
+        addLog(`OBIS ${obisMfgMonth} (Month) read note: ${e.message}`, 'WARNING');
+      }
+
+      // STEP 8: Query Year of Manufacture (env.DLMS_OBIS_MFG_YEAR)
+      try {
+        const parsedYear = await readDlmsAttribute(
+          client,
+          portInstance,
+          obisMfgYear,
+          2,
+          addLog,
+          'Year of Manufacture'
+        );
+        logger.info(`[DlmsOpticalService] OBIS ${obisMfgYear} (Year) raw response: ${JSON.stringify(parsedYear)}`);
+        const yearNum = parseMfgNumber(parsedYear, { isYear: true });
+        if (yearNum !== null && yearNum >= 2000 && yearNum <= 2099) {
+          readMfgYearVal = String(yearNum);
+          addLog(`Year of Manufacture Read: "${readMfgYearVal}" (OBIS ${obisMfgYear})`, 'SUCCESS');
+        } else if (yearNum !== null && yearNum >= 0 && yearNum <= 99) {
+          readMfgYearVal = `20${String(yearNum).padStart(2, '0')}`;
+          addLog(`Year of Manufacture Read: "${readMfgYearVal}" (OBIS ${obisMfgYear})`, 'SUCCESS');
+        } else {
+          addLog(`OBIS ${obisMfgYear} (Year) raw value could not be parsed: ${JSON.stringify(parsedYear)}`, 'WARNING');
+        }
+      } catch (e) {
+        logger.warn(`[DlmsOpticalService] OBIS ${obisMfgYear} (Year) read error: ${e.message}`);
+        addLog(`OBIS ${obisMfgYear} (Year) read note: ${e.message}`, 'WARNING');
+      }
+
+      // STEP 9: Fallback to Nameplate Profile (0.0.94.91.10.255, ProfileGeneric) if Month or Year is still missing
+      if (!readMfgMonthVal || !readMfgYearVal) {
         try {
-          const parsedNicFallback = await readDlmsAttribute(
+          const nameplateObis = '0.0.94.91.10.255';
+          const hexToObis = (val) => {
+            if (!val) return null;
+            const s = String(val).trim();
+            if (/^\d+\.\d+\.\d+\.\d+\.\d+\.\d+$/.test(s)) return s;
+            if (/^[0-9A-Fa-f]{12}$/.test(s)) {
+              return Array.from(Buffer.from(s, 'hex')).join('.');
+            }
+            return null;
+          };
+
+          let monthColIdx = -1;
+          let yearColIdx = -1;
+
+          try {
+            const captureObjs = await readDlmsAttribute(
+              client,
+              portInstance,
+              nameplateObis,
+              3,
+              addLog,
+              'Nameplate Capture Objects',
+              guruxDlms.ObjectType.PROFILE_GENERIC
+            );
+            if (Array.isArray(captureObjs)) {
+              captureObjs.forEach((entry, idx) => {
+                if (Array.isArray(entry) && entry.length >= 2) {
+                  const colObis = hexToObis(entry[1]);
+                  if (colObis === obisMfgMonth) monthColIdx = idx;
+                  if (colObis === obisMfgYear) yearColIdx = idx;
+                }
+              });
+            }
+            logger.info(`[DlmsOpticalService] Nameplate captureObjs: monthColIdx=${monthColIdx}, yearColIdx=${yearColIdx}`);
+          } catch (capErr) {
+            logger.warn(`[DlmsOpticalService] Nameplate capture_objects read note: ${capErr.message}`);
+          }
+
+          const nameplateBuf = await readDlmsAttribute(
             client,
             portInstance,
-            '0.0.96.1.4.255',
+            nameplateObis,
             2,
-            null,
-            'NIC Serial Number (IS 15959 fallback)'
+            addLog,
+            'Nameplate Profile Buffer',
+            guruxDlms.ObjectType.PROFILE_GENERIC
           );
-          if (parsedNicFallback && typeof parsedNicFallback === 'string') {
-            const cleanNic = sanitizeDbText(parsedNicFallback);
-            if (cleanNic && !/^0+$/.test(cleanNic) && /^[A-Za-z0-9_\-\.\:\/ ]+$/.test(cleanNic)) {
-              readNicVal = cleanNic;
+          logger.info(`[DlmsOpticalService] Nameplate buffer raw: ${JSON.stringify(nameplateBuf)}`);
+
+          const row = Array.isArray(nameplateBuf)
+            ? (Array.isArray(nameplateBuf[0]) ? nameplateBuf[0] : nameplateBuf)
+            : null;
+
+          if (Array.isArray(row)) {
+            if (!readMfgYearVal && yearColIdx >= 0 && row[yearColIdx] !== undefined) {
+              const yNum = parseMfgNumber(row[yearColIdx], { isYear: true });
+              if (yNum !== null && yNum >= 2000 && yNum <= 2099) {
+                readMfgYearVal = String(yNum);
+                addLog(`Year of Manufacture Read from Nameplate Profile: "${readMfgYearVal}"`, 'SUCCESS');
+              } else if (yNum !== null && yNum >= 0 && yNum <= 99) {
+                readMfgYearVal = `20${String(yNum).padStart(2, '0')}`;
+                addLog(`Year of Manufacture Read from Nameplate Profile: "${readMfgYearVal}"`, 'SUCCESS');
+              }
             }
-          } else if (Array.isArray(parsedNicFallback)) {
-            const validStr = parsedNicFallback
-              .map(x => (typeof x === 'string' ? sanitizeDbText(x) : null))
-              .find(x => x && !/^0+$/.test(x) && /^[A-Za-z0-9_\-\.\:\/ ]+$/.test(x));
-            if (validStr) readNicVal = validStr;
+
+            if (!readMfgMonthVal) {
+              let rawMonthCandidate = monthColIdx >= 0 ? row[monthColIdx] : undefined;
+              // Secondary positional fallback: in Nameplate Profile, Month immediately follows Year
+              if (rawMonthCandidate === undefined && readMfgYearVal) {
+                const foundYearIdx = row.findIndex(v => String(v || '').trim() === readMfgYearVal);
+                if (foundYearIdx >= 0 && row[foundYearIdx + 1] !== undefined) {
+                  rawMonthCandidate = row[foundYearIdx + 1];
+                }
+              }
+              const mNum = parseMfgNumber(rawMonthCandidate, { isYear: false });
+              if (mNum !== null && mNum >= 1 && mNum <= 12) {
+                readMfgMonthVal = String(mNum).padStart(2, '0');
+                addLog(`Month of Manufacture Read from Nameplate Profile: "${readMfgMonthVal}" (OBIS ${obisMfgMonth})`, 'SUCCESS');
+              }
+            }
           }
-        } catch (e) { }
+        } catch (npErr) {
+          logger.warn(`[DlmsOpticalService] Nameplate Profile read error: ${npErr.message}`);
+          addLog(`Nameplate Profile (${'0.0.94.91.10.255'}) read note: ${npErr.message}`, 'WARNING');
+        }
       }
 
       // Send Disconnect (DISC) frame
@@ -1142,13 +1338,13 @@ class DlmsOpticalService {
       throw err;
     }
 
-    // Lookup existing database records for IMEI/NIC if protected from public DLMS client
+    // Lookup existing database records for IMEI/NIC/MM-YYYY if protected from public DLMS client
     if (!readImeiVal && readSerialVal) {
       try {
         const pool = getPool();
         if (pool) {
           const existing = await pool.query(
-            `SELECT imei_no, nic_sr_no, device_no FROM stage09_meter_records WHERE meter_serial_no = $1 AND imei_no IS NOT NULL AND imei_no <> '' ORDER BY id DESC LIMIT 1`,
+            `SELECT imei_no, nic_sr_no, device_no, mm_yyyy FROM stage09_meter_records WHERE meter_serial_no = $1 AND imei_no IS NOT NULL AND imei_no <> '' ORDER BY id DESC LIMIT 1`,
             [readSerialVal]
           );
           if (existing.rows.length > 0 && existing.rows[0].imei_no) {
@@ -1157,24 +1353,38 @@ class DlmsOpticalService {
             if (!readNicVal && existing.rows[0].nic_sr_no && !String(existing.rows[0].nic_sr_no).startsWith('NIC-ZG')) {
               readNicVal = sanitizeDbText(existing.rows[0].nic_sr_no);
             }
+            if ((!readMfgMonthVal || !readMfgYearVal) && existing.rows[0].mm_yyyy) {
+              const parts = String(existing.rows[0].mm_yyyy).split('/');
+              if (parts.length === 2) {
+                if (!readMfgMonthVal) readMfgMonthVal = parts[0];
+                if (!readMfgYearVal) readMfgYearVal = parts[1];
+              }
+            }
           }
         }
       } catch (e) { }
     }
 
+    const readMmYyyyVal = (readMfgMonthVal && readMfgYearVal) ? `${readMfgMonthVal}/${readMfgYearVal}` : null;
+
     const meterValues = {
       serialNo: sanitizeDbText(readSerialVal),
       deviceNo: sanitizeDbText(readDeviceVal),
       imeiNo: sanitizeDbText(readImeiVal),
-      nicSrNo: sanitizeDbText(readNicVal)
+      nicSrNo: sanitizeDbText(readNicVal),
+      mmYyyy: sanitizeDbText(readMmYyyyVal),
+      mm_yyyy: sanitizeDbText(readMmYyyyVal),
+      mfgMonth: readMfgMonthVal,
+      mfgYear: readMfgYearVal
     };
 
     addLog(`Real Meter Values Successfully Read from Physical Meter:`, 'SUCCESS');
     addLog(`-> Serial No: ${meterValues.serialNo || '-'}`, meterValues.serialNo ? 'SUCCESS' : 'WARNING');
     addLog(`-> IMEI No: ${meterValues.imeiNo || '-'}`, meterValues.imeiNo ? 'SUCCESS' : 'WARNING');
     addLog(`-> NIC Sr.No: ${meterValues.nicSrNo || '-'}`, meterValues.nicSrNo ? 'SUCCESS' : 'WARNING');
+    addLog(`-> MM/YYYY: ${meterValues.mmYyyy || '-'}`, meterValues.mmYyyy ? 'SUCCESS' : 'WARNING');
 
-    // Strict validation: Serial No, IMEI No, and NIC Sr.No MUST ALL be present to save to database
+    // Strict validation: Serial No, IMEI No, NIC Sr.No, and MM/YYYY MUST ALL be present to save to database
     const isValMissing = (v) => !v || String(v).trim().length === 0 || String(v).trim() === '-' || String(v).trim().toLowerCase() === 'null' || String(v).trim().toLowerCase() === 'undefined' || /^0+$/.test(String(v).trim());
     const missingFields = [];
     if (isValMissing(meterValues.serialNo)) missingFields.push('Serial No');
@@ -1182,14 +1392,15 @@ class DlmsOpticalService {
     if (isValMissing(meterValues.nicSrNo) || (meterValues.serialNo && (meterValues.nicSrNo === `NIC-${meterValues.serialNo}` || meterValues.nicSrNo === `NIC-ZG-${meterValues.serialNo}`))) {
       missingFields.push('NIC Sr.No');
     }
+    if (isValMissing(meterValues.mmYyyy)) missingFields.push('MM/YYYY');
 
     const isIncomplete = missingFields.length > 0;
     const dynamicStageId = await this.resolveStageIdForWorkId(work_id, stage_id);
 
-    // IF any 1, 2, or 3 fields are missing -> DO NOT save to PostgreSQL database!
+    // IF any field is missing -> DO NOT save to PostgreSQL database!
     if (isIncomplete) {
-      const receivedSummary = `Serial No: ${meterValues.serialNo || 'MISSING'}, IMEI No: ${meterValues.imeiNo || 'MISSING'}, NIC Sr.No: ${meterValues.nicSrNo || 'MISSING'}`;
-      const failReason = `Data read from physical meter: (${receivedSummary}). Database save rejected because [${missingFields.join(', ')}] is missing. All 3 fields (Serial No, IMEI No, and NIC Sr.No) are required from the meter before saving to the database.`;
+      const receivedSummary = `Serial No: ${meterValues.serialNo || 'MISSING'}, IMEI No: ${meterValues.imeiNo || 'MISSING'}, NIC Sr.No: ${meterValues.nicSrNo || 'MISSING'}, MM/YYYY: ${meterValues.mmYyyy || 'MISSING'}`;
+      const failReason = `Data read from physical meter: (${receivedSummary}). Database save rejected because [${missingFields.join(', ')}] is missing. All 4 fields (Serial No, IMEI No, NIC Sr.No, and MM/YYYY) are required from the meter before saving to the database.`;
 
       addLog(`[METER READ COMPLETE] Received from optical probe -> ${receivedSummary}`, 'INFO');
       addLog(`[DB SAVE BLOCKED] Missing required fields: ${missingFields.join(', ')}`, 'ERROR');
@@ -1246,7 +1457,7 @@ class DlmsOpticalService {
       };
     }
 
-    // 5. All 3 numbers present -> Save to PostgreSQL database
+    // 5. All 4 fields present -> Save to PostgreSQL database
     let savedRecord = null;
     try {
       savedRecord = await this.saveMeterRecordToDb({
@@ -1256,6 +1467,7 @@ class DlmsOpticalService {
         device_no: meterValues.deviceNo,
         imei_no: meterValues.imeiNo,
         nic_sr_no: meterValues.nicSrNo,
+        mm_yyyy: meterValues.mmYyyy,
         operator_id,
         operator_name,
         user_role,
@@ -1264,6 +1476,9 @@ class DlmsOpticalService {
           device_no_obis: obisDeviceNo,
           imei_obis: obisImei,
           nic_sr_obis: obisNicSr,
+          mfg_month_obis: obisMfgMonth,
+          mfg_year_obis: obisMfgYear,
+          mm_yyyy: meterValues.mmYyyy,
           port: targetPort,
           baudRate,
           captured_time: new Date().toISOString()
@@ -1528,6 +1743,7 @@ class DlmsOpticalService {
     device_no,
     imei_no,
     nic_sr_no,
+    mm_yyyy = null,
     operator_id = 'OPERATOR',
     operator_name = null,
     user_role = null,
@@ -1552,6 +1768,7 @@ class DlmsOpticalService {
           device_no VARCHAR(100),
           imei_no VARCHAR(100),
           nic_sr_no VARCHAR(100),
+          mm_yyyy VARCHAR(20) DEFAULT NULL,
           raw_dlms_data JSONB,
           operator_id VARCHAR(50),
           operator_name VARCHAR(100),
@@ -1567,6 +1784,7 @@ class DlmsOpticalService {
       await client.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS print_at TIMESTAMP DEFAULT NULL;`);
       await client.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS operator_name VARCHAR(100) DEFAULT NULL;`);
       await client.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS user_role VARCHAR(50) DEFAULT NULL;`);
+      await client.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS mm_yyyy VARCHAR(20) DEFAULT NULL;`);
 
       // Dynamically resolve stage_id from stage_work_forms using work_id
       const effectiveWorkId = sanitizeDbText(work_id);
@@ -1579,13 +1797,14 @@ class DlmsOpticalService {
       const cleanDevice = sanitizeDbText(device_no);
       const cleanImei = sanitizeDbText(imei_no);
       const cleanNic = sanitizeDbText(nic_sr_no);
+      const cleanMmYyyy = sanitizeDbText(mm_yyyy);
       const cleanOperator = sanitizeDbText(operator_id) || 'OPERATOR';
       const userMeta = await this.resolveUserMeta(cleanOperator, user_role, operator_name, client);
       const cleanOperatorName = sanitizeDbText(userMeta.operator_name);
       const cleanUserRole = userMeta.user_role || 'OPERATOR';
       const cleanRawDlms = sanitizeJsonValue(raw_dlms_data || {});
 
-      // Validate that all 3 numbers are present before saving to DB
+      // Validate that all 4 fields are present before saving to DB
       const isMissingVal = (val) => !val || String(val).trim().length === 0 || String(val).trim() === '-' || String(val).trim().toLowerCase() === 'null' || String(val).trim().toLowerCase() === 'undefined' || /^0+$/.test(String(val).trim());
       const missingRequired = [];
       if (isMissingVal(cleanSerial)) missingRequired.push('Serial No');
@@ -1593,9 +1812,10 @@ class DlmsOpticalService {
       if (isMissingVal(cleanNic) || (cleanSerial && (cleanNic === `NIC-${cleanSerial}` || cleanNic === `NIC-ZG-${cleanSerial}`))) {
         missingRequired.push('NIC Sr.No');
       }
+      if (isMissingVal(cleanMmYyyy)) missingRequired.push('MM/YYYY');
 
       if (missingRequired.length > 0) {
-        const valErr = new Error(`Cannot save meter record to database. All 3 fields (Serial No, IMEI No, and NIC Sr.No) are required from the meter. Missing: ${missingRequired.join(', ')}.`);
+        const valErr = new Error(`Cannot save meter record to database. All 4 fields (Serial No, IMEI No, NIC Sr.No, and MM/YYYY) are required from the meter. Missing: ${missingRequired.join(', ')}.`);
         valErr.isValidationError = true;
         valErr.missingFields = missingRequired;
         valErr.statusCode = 400;
@@ -1624,6 +1844,7 @@ class DlmsOpticalService {
             serialNo: target.meter_serial_no || cleanSerial,
             imeiNo: target.imei_no || cleanImei,
             nicSrNo: target.nic_sr_no || cleanNic,
+            mmYyyy: target.mm_yyyy || cleanMmYyyy,
             recordId: target.id || null
           });
         } catch (_) { }
@@ -1654,12 +1875,13 @@ class DlmsOpticalService {
                device_no = COALESCE($4, device_no),
                imei_no = $5,
                nic_sr_no = $6,
-               raw_dlms_data = COALESCE($7, raw_dlms_data),
-               operator_id = $8,
-               operator_name = $9,
-               user_role = $10,
+               mm_yyyy = COALESCE($7, mm_yyyy),
+               raw_dlms_data = COALESCE($8, raw_dlms_data),
+               operator_id = $9,
+               operator_name = $10,
+               user_role = $11,
                updated_at = CURRENT_TIMESTAMP
-           WHERE id = $11
+           WHERE id = $12
            RETURNING *`,
           [
             effectiveWorkId,
@@ -1668,6 +1890,7 @@ class DlmsOpticalService {
             cleanDevice,
             cleanImei,
             cleanNic,
+            cleanMmYyyy,
             JSON.stringify(cleanRawDlms),
             cleanOperator,
             cleanOperatorName,
@@ -1708,8 +1931,8 @@ class DlmsOpticalService {
         // 2. Insert into stage09_meter_records with print = NULL and print_at = NULL on initial meter read
         const insertRes = await client.query(
           `INSERT INTO stage09_meter_records 
-            (work_id, stage_id, meter_serial_no, device_no, imei_no, nic_sr_no, raw_dlms_data, operator_id, operator_name, user_role, status, print, print_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'PASS', NULL, NULL)
+            (work_id, stage_id, meter_serial_no, device_no, imei_no, nic_sr_no, mm_yyyy, raw_dlms_data, operator_id, operator_name, user_role, status, print, print_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'PASS', NULL, NULL)
            RETURNING *`,
           [
             effectiveWorkId,
@@ -1718,6 +1941,7 @@ class DlmsOpticalService {
             cleanDevice,
             cleanImei,
             cleanNic,
+            cleanMmYyyy,
             JSON.stringify(cleanRawDlms),
             cleanOperator,
             cleanOperatorName,
@@ -1759,7 +1983,7 @@ class DlmsOpticalService {
               cleanSerial,
               resolvedStageId,
               `Stage ${String(resolvedStageId).padStart(2, '0')}: Meter Optical DLMS Read`,
-              JSON.stringify({ serialNo: cleanSerial, deviceNo: cleanDevice, imei: cleanImei, nicSrNo: cleanNic, print: null, printAt: null, userRole: cleanUserRole }),
+              JSON.stringify({ serialNo: cleanSerial, deviceNo: cleanDevice, imei: cleanImei, nicSrNo: cleanNic, mmYyyy: cleanMmYyyy, print: null, printAt: null, userRole: cleanUserRole }),
               JSON.stringify(cleanRawDlms),
               cleanOperator
             ]
@@ -1781,6 +2005,7 @@ class DlmsOpticalService {
         device_no: cleanDevice,
         imei_no: cleanImei,
         nic_sr_no: cleanNic,
+        mm_yyyy: cleanMmYyyy,
         print: null,
         print_at: null,
         user_role: cleanUserRole
@@ -1866,6 +2091,7 @@ class DlmsOpticalService {
           serialNo: saved.meter_serial_no || cleanSerial,
           imeiNo: saved.imei_no || cleanImei,
           nicSrNo: saved.nic_sr_no || cleanNic,
+          mmYyyy: saved.mm_yyyy || cleanMmYyyy,
           recordId: saved.id || null
         });
       } catch (_) { }
@@ -1894,6 +2120,7 @@ class DlmsOpticalService {
     imei_no,
     nic_sr_no,
     device_no,
+    mm_yyyy = null,
     operator_id = 'OPERATOR',
     operator_name = null,
     user_role = null,
@@ -1917,6 +2144,7 @@ class DlmsOpticalService {
       const cleanImei = sanitizeDbText(imei_no) !== null ? sanitizeDbText(imei_no) : current.imei_no;
       const cleanNic = sanitizeDbText(nic_sr_no) !== null ? sanitizeDbText(nic_sr_no) : current.nic_sr_no;
       const cleanDevice = sanitizeDbText(device_no) !== null ? sanitizeDbText(device_no) : current.device_no;
+      const cleanMmYyyy = sanitizeDbText(mm_yyyy) !== null ? sanitizeDbText(mm_yyyy) : current.mm_yyyy;
       const effectiveWorkId = sanitizeDbText(work_id) || current.work_id;
       const resolvedStageId = stage_id || current.stage_id;
 
@@ -1937,11 +2165,12 @@ class DlmsOpticalService {
              device_no = $4,
              imei_no = $5,
              nic_sr_no = $6,
-             operator_id = COALESCE($7, operator_id),
-             operator_name = COALESCE($8, operator_name),
-             user_role = COALESCE($9, user_role),
+             mm_yyyy = $7,
+             operator_id = COALESCE($8, operator_id),
+             operator_name = COALESCE($9, operator_name),
+             user_role = COALESCE($10, user_role),
              updated_at = CURRENT_TIMESTAMP
-         WHERE id = $10
+         WHERE id = $11
          RETURNING *`,
         [
           effectiveWorkId,
@@ -1950,6 +2179,7 @@ class DlmsOpticalService {
           cleanDevice,
           cleanImei,
           cleanNic,
+          cleanMmYyyy,
           sanitizeDbText(operator_id),
           sanitizeDbText(operator_name),
           user_role,
@@ -1978,6 +2208,7 @@ class DlmsOpticalService {
           serialNo: updated.meter_serial_no || cleanSerial,
           imeiNo: updated.imei_no || cleanImei,
           nicSrNo: updated.nic_sr_no || cleanNic,
+          mmYyyy: updated.mm_yyyy || cleanMmYyyy,
           recordId: updated.id || recordId
         });
       } catch (_) { }
@@ -2007,6 +2238,7 @@ class DlmsOpticalService {
     meter_serial_no,
     imei_no,
     nic_sr_no,
+    mm_yyyy = null,
     port,
     laser_source = 'server',
     client_webserial = false,
@@ -2033,12 +2265,14 @@ class DlmsOpticalService {
     const cleanSerial = sanitizeDbText(meter_serial_no);
     const cleanImei = sanitizeDbText(imei_no);
     const cleanNic = sanitizeDbText(nic_sr_no);
+    const cleanMmYyyy = sanitizeDbText(mm_yyyy);
 
     const missingFields = [];
     const isEmpty = (v) => !v || v === '-' || v.toLowerCase() === 'null';
     if (isEmpty(cleanSerial)) missingFields.push('Serial No');
     if (isEmpty(cleanImei)) missingFields.push('IMEI No');
     if (isEmpty(cleanNic)) missingFields.push('NIC Sr. No');
+    if (isEmpty(cleanMmYyyy)) missingFields.push('MM/YYYY');
 
     if (missingFields.length > 0) {
       throw new Error(`Cannot execute Laser Print: ${missingFields.join(', ')} is missing. Please re-update meter details before printing.`);
@@ -2063,15 +2297,16 @@ class DlmsOpticalService {
 
     addLog(`Initiating Laser Print command for Meter S/N: ${cleanSerial || 'LATEST'} (Work ID: ${effectiveWorkId})...`, 'INFO');
 
-    // 1. Communicate with Laser Machine Serial Port (F3: Meter Serial, F2: NIC Serial, F1: IMEI)
+    // 1. Communicate with Laser Machine Serial Port (meter_serial, imei_no, nic_sr_no, mm_yyyy)
     if (client_webserial || laser_source === 'client_webserial' || alreadyTransmitted) {
-      addLog(`[LASER HANDSHAKE] Serial handshake confirmed (F1: IMEI, F2: NIC, F3: Serial sent to Laser Machine).`, 'SUCCESS');
+      addLog(`[LASER HANDSHAKE] Serial handshake confirmed (meter_serial, imei_no, nic_sr_no, mm_yyyy sent to Laser Machine).`, 'SUCCESS');
     } else {
       const LaserSerialService = require('../laser/laserSerialService');
       const laserResult = await LaserSerialService.executeLaserPrint({
         meter_serial_no: cleanSerial,
         imei_no: cleanImei,
         nic_sr_no: cleanNic,
+        mm_yyyy: cleanMmYyyy,
         port: port || null,
         timeoutMs: 30000
       });
@@ -2094,6 +2329,7 @@ class DlmsOpticalService {
       await client.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS print_at TIMESTAMP DEFAULT NULL;`);
       await client.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS operator_name VARCHAR(100) DEFAULT NULL;`);
       await client.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS user_role VARCHAR(50) DEFAULT NULL;`);
+      await client.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS mm_yyyy VARCHAR(20) DEFAULT NULL;`);
 
       const resolvedStageId = await this.resolveStageIdForWorkId(effectiveWorkId, stage_id, client);
       const cleanOperator = sanitizeDbText(operator_id) || 'OPERATOR';
@@ -2163,6 +2399,7 @@ class DlmsOpticalService {
         device_no: targetRecord.device_no,
         imei_no: targetRecord.imei_no,
         nic_sr_no: targetRecord.nic_sr_no,
+        mm_yyyy: targetRecord.mm_yyyy,
         print: targetRecord.print,
         print_at: targetRecord.print_at,
         user_role: effectiveRole
@@ -2575,6 +2812,7 @@ class DlmsOpticalService {
       await pool.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS print_at TIMESTAMP DEFAULT NULL;`);
       await pool.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS operator_name VARCHAR(100) DEFAULT NULL;`);
       await pool.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS user_role VARCHAR(50) DEFAULT NULL;`);
+      await pool.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS mm_yyyy VARCHAR(20) DEFAULT NULL;`);
 
       // Backfill user_role and operator_name from users table for any records missing them
       try {
@@ -2664,6 +2902,7 @@ class DlmsOpticalService {
       await pool.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS print_at TIMESTAMP DEFAULT NULL;`);
       await pool.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS operator_name VARCHAR(100) DEFAULT NULL;`);
       await pool.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS user_role VARCHAR(50) DEFAULT NULL;`);
+      await pool.query(`ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS mm_yyyy VARCHAR(20) DEFAULT NULL;`);
 
       const res = await pool.query(
         `SELECT r.*, 

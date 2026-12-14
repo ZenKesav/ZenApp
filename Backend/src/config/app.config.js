@@ -25,6 +25,8 @@ module.exports = {
   DLMS_OBIS_DEVICE_NO: process.env.DLMS_OBIS_DEVICE_NO || '0.0.96.1.2.255',
   DLMS_OBIS_IMEI: process.env.DLMS_OBIS_IMEI || '0.0.155.1.2.255',
   DLMS_OBIS_NIC_SR: process.env.DLMS_OBIS_NIC_SR || '0.0.2.128.3.255',
+  DLMS_OBIS_MFG_MONTH: process.env.DLMS_OBIS_MFG_MONTH || '0.128.169.128.128.255',
+  DLMS_OBIS_MFG_YEAR: process.env.DLMS_OBIS_MFG_YEAR || '0.0.96.1.4.255',
 
   // Multi-Developer & Stage Pipeline Interlock Configuration
   ENABLE_STAGE_INTERLOCK: process.env.ENABLE_STAGE_INTERLOCK !== 'false' && process.env.STAGE_INTERLOCK_ENABLED !== 'false'

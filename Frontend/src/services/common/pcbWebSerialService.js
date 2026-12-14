@@ -282,7 +282,7 @@ class PcbWebSerialService {
   }
 
   async startWebSerialReadLoop() {
-    if (!this.port || !this.port.readable) return;
+    if (!this.port || !this.port.readable || this.port.readable.locked || this.reader) return;
     const decoder = new TextDecoder();
     try {
       this.reader = this.port.readable.getReader();
