@@ -130,7 +130,7 @@ const StageFormController = {
         stage_name,
         form_title,
         batch_no,
-        month_year,
+        month_year: isStage9 ? null : month_year,
         target_quantity,
         completed_quantity,
         description,

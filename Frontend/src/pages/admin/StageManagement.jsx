@@ -410,7 +410,7 @@ export default function StageManagement() {
         propertyOf: '',
         loaNo: '',
         pulseConstant: '',
-        mfgDate: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (newMonthYear.trim() || ''),
+        mfgDate: isStage4 || isStage8 || isStage9 || isStage10 || isStage11 ? '' : (newMonthYear.trim() || ''),
         manufacturer: '',
         bisText: ''
       } : null;
@@ -421,7 +421,7 @@ export default function StageManagement() {
         stage_name: viewingStage.stage_name,
         form_title: newFormTitle.trim(),
         batch_no: newBatchNo.trim(),
-        month_year: isStage4 || isStage8 || isStage10 || isStage11 ? '' : (newMonthYear.trim() || ''),
+        month_year: isStage4 || isStage8 || isStage9 || isStage10 || isStage11 ? '' : (newMonthYear.trim() || ''),
         target_quantity: Number(newTargetQty) || 100,
         description: newDescription.trim(),
         print_config: printConfigPayload,
@@ -522,17 +522,17 @@ export default function StageManagement() {
         ...restEditPrintConfig,
         ...(actualPrintChanged
           ? {
-              actualPrintSourceUrl: editActualPrintImage && /_preview\.(png|jpe?g)$/i.test(editActualPrintImage)
-                ? editActualPrintImage.replace(/_preview\.(png|jpe?g)$/i, '.pdf')
-                : (editActualPrintImage || null),
-              actualPrintFileType: editActualPrintImage && /_preview\.(png|jpe?g)$/i.test(editActualPrintImage)
-                ? 'application/pdf'
-                : staleFileType || null
-            }
+            actualPrintSourceUrl: editActualPrintImage && /_preview\.(png|jpe?g)$/i.test(editActualPrintImage)
+              ? editActualPrintImage.replace(/_preview\.(png|jpe?g)$/i, '.pdf')
+              : (editActualPrintImage || null),
+            actualPrintFileType: editActualPrintImage && /_preview\.(png|jpe?g)$/i.test(editActualPrintImage)
+              ? 'application/pdf'
+              : staleFileType || null
+          }
           : {
-              actualPrintSourceUrl: staleSourceUrl || null,
-              actualPrintFileType: staleFileType || null
-            }),
+            actualPrintSourceUrl: staleSourceUrl || null,
+            actualPrintFileType: staleFileType || null
+          }),
         variableTexts: editVariableTexts,
         actualPrintImageUrl: editActualPrintImage || null,
         actualPrintImageName: editActualPrintImageName || '',
@@ -856,7 +856,7 @@ export default function StageManagement() {
                             className={`badge px-2.5 py-1.5 font-mono ${active
                               ? 'bg-success-subtle text-success border border-success'
                               : 'bg-secondary-subtle text-secondary border'
-                            }`}
+                              }`}
                             style={{
                               display: 'inline-flex',
                               alignItems: 'center',
@@ -1176,11 +1176,10 @@ export default function StageManagement() {
                                     type="button"
                                     onClick={() => handleToggleFormStatus(form)}
                                     disabled={isToggling}
-                                    className={`btn btn-sm px-2.5 py-1 rounded-pill d-inline-flex align-items-center gap-1.5 fw-semibold shadow-2xs ${
-                                      isActive
+                                    className={`btn btn-sm px-2.5 py-1 rounded-pill d-inline-flex align-items-center gap-1.5 fw-semibold shadow-2xs ${isActive
                                         ? 'btn-success-subtle text-success border border-success-subtle'
                                         : 'btn-secondary-subtle text-secondary border border-secondary-subtle'
-                                    }`}
+                                      }`}
                                     style={{
                                       fontSize: '11.5px',
                                       cursor: isToggling ? 'not-allowed' : 'pointer',
@@ -1196,11 +1195,10 @@ export default function StageManagement() {
                                       ></span>
                                     ) : (
                                       <i
-                                        className={`ti ${
-                                          isActive
+                                        className={`ti ${isActive
                                             ? 'ti-toggle-right text-success fs-5'
                                             : 'ti-toggle-left text-muted fs-5'
-                                        }`}
+                                          }`}
                                       ></i>
                                     )}
                                     <span>{isActive ? 'ACTIVE' : 'DE-ACTIVE'}</span>
@@ -1389,7 +1387,7 @@ export default function StageManagement() {
                       </div>
 
                       {/* Month and Year */}
-                      {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                      {!isStage4 && !isStage8 && !isStage9 && !isStage10 && !isStage11 && (
                         <div className="col-md-6 col-12">
                           <label className="form-label fw-semibold text-dark small mb-1.5 d-block text-nowrap">
                             Month and Year
@@ -1486,7 +1484,7 @@ export default function StageManagement() {
                   </div>
                 </div>
 
-                {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                {!isStage4 && !isStage8 && !isStage9 && !isStage10 && !isStage11 && (
                   <div className="row g-2 mb-3">
                     <div className="col-md-6">
                       <label className="form-label fw-semibold text-dark small text-nowrap">Month and Year</label>
@@ -1646,7 +1644,7 @@ export default function StageManagement() {
                       </div>
 
                       {/* Month and Year */}
-                      {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                      {!isStage4 && !isStage8 && !isStage9 && !isStage10 && !isStage11 && (
                         <div className="col-md-6 col-12">
                           <label className="form-label fw-semibold text-dark small mb-1.5 d-block text-nowrap">
                             Month and Year
@@ -1741,7 +1739,7 @@ export default function StageManagement() {
                   </div>
                 </div>
 
-                {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                {!isStage4 && !isStage8 && !isStage9 && !isStage10 && !isStage11 && (
                   <div className="row g-2 mb-3">
                     <div className="col-md-6">
                       <label className="form-label fw-semibold text-dark small text-nowrap">Month and Year</label>

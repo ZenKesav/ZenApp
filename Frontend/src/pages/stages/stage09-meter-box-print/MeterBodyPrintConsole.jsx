@@ -4173,7 +4173,7 @@ export default function MeterBodyPrintConsole({
       const newConfig = {
         ...DEFAULT_PRINT_SPECS,
         customLogoText: newCustomText || 'ZENMETER SMART METER',
-        mfgDate: newMonthYear.trim() || '',
+        mfgDate: '',
         variableTexts: [
           {
             id: 'vt-1',
@@ -4197,7 +4197,7 @@ export default function MeterBodyPrintConsole({
         stage_name: stageTitle,
         form_title: newFormTitle.trim(),
         batch_no: newBatchNo.trim(),
-        month_year: newMonthYear.trim() || '',
+        month_year: '',
         target_quantity: Number(newTargetQty),
         completed_quantity: 0,
         description: newDescription,
@@ -4212,7 +4212,7 @@ export default function MeterBodyPrintConsole({
         stage_number: stageId,
         form_title: newFormTitle.trim(),
         batch_no: newBatchNo.trim(),
-        month_year: newMonthYear.trim() || '',
+        month_year: '',
         target_quantity: Number(newTargetQty),
         completed_quantity: 0,
         description: newDescription,
@@ -5599,19 +5599,6 @@ export default function MeterBodyPrintConsole({
                 required
                 value={newTargetQty}
                 onChange={(e) => setNewTargetQty(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="row g-2 mb-3">
-            <div className="col-md-6">
-              <label className="form-label fw-semibold text-dark small text-nowrap">Month and Year</label>
-              <input
-                type="text"
-                className="form-control form-control-sm font-mono"
-                value={newMonthYear}
-                onChange={(e) => setNewMonthYear(e.target.value)}
-                placeholder="MM/YYYY"
               />
             </div>
           </div>

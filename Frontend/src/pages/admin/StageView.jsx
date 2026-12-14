@@ -266,7 +266,7 @@ export default function StageView() {
       Number(stage.stage_number) === 4 ||
       Number(stage.stage_number) === 9);
   const isActualPrintSplitStage = Boolean(isStage1 || isStage2 || isStage6 || isStage7 || isStage10 || isStage11);
-  const hideMonthYear = Boolean(isStage1 || isStage2 || isStage4 || isStage6 || isStage7 || isStage8 || isStage10 || isStage11);
+  const hideMonthYear = Boolean(isStage1 || isStage2 || isStage4 || isStage6 || isStage7 || isStage8 || isStage9 || isStage10 || isStage11);
   const hasPrintLayoutEditor = Boolean(isBodyPrintStage || isActualPrintSplitStage);
   const isActualPrintOnlyStage = Boolean(isStage4 || isStage9 || isActualPrintSplitStage);
 
@@ -463,7 +463,7 @@ export default function StageView() {
     setEditFormId(form.form_id || '');
     setEditFormTitle(form.form_title || '');
     setEditBatchNo(form.batch_no || 'BATCH-2026-01');
-    setEditMonthYear(form.month_year || form.print_config?.mfgDate || '');
+    setEditMonthYear(hideMonthYear ? '' : (form.month_year || form.print_config?.mfgDate || ''));
     setEditTargetQty(form.target_quantity || 100);
     setEditFormDescription(form.description || '');
     setEditStage08FieldStatuses({
@@ -916,7 +916,7 @@ export default function StageView() {
                           </td>
                           <td>
                             <div className="small fw-semibold text-dark font-mono">{form.batch_no || 'BATCH-2026-01'}</div>
-                            {!isStage8 && !isStage10 && !isStage11 && form.month_year && (
+                            {!hideMonthYear && form.month_year && (
                               <div className="text-secondary font-mono" style={{ fontSize: '11px' }}>
                                 <i className="ti ti-calendar me-1 text-primary"></i>{form.month_year}
                               </div>
@@ -1255,7 +1255,7 @@ export default function StageView() {
                             </div>
                           </div>
 
-                          {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                          {!hideMonthYear && (
                             <div className="row g-2 mb-2">
                               <div className="col-md-5">
                                 <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Month and Year</label>
@@ -1365,7 +1365,7 @@ export default function StageView() {
                         }
                       />
                     )}
-                    {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                    {!hideMonthYear && (
                       <div className="row g-2 mb-3">
                         <div className="col-6">
                           <label className="form-label fw-semibold text-dark small text-nowrap">Month and Year</label>
@@ -1549,7 +1549,7 @@ export default function StageView() {
                             </div>
                           </div>
 
-                          {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                          {!hideMonthYear && (
                             <div className="row g-2 mb-2">
                               <div className="col-md-5">
                                 <label className="form-label fw-semibold text-dark small mb-1 text-nowrap">Month and Year</label>
@@ -1672,7 +1672,7 @@ export default function StageView() {
                         }
                       />
                     )}
-                    {!isStage4 && !isStage8 && !isStage10 && !isStage11 && (
+                    {!hideMonthYear && (
                       <div className="row g-2 mb-3">
                         <div className="col-6">
                           <label className="form-label fw-semibold text-dark small text-nowrap">Month and Year</label>

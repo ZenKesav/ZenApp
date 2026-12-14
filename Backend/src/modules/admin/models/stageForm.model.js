@@ -156,6 +156,11 @@ const StageFormModel = {
         ALTER TABLE stage_work_forms ADD COLUMN IF NOT EXISTS dlms_config JSONB;
         ALTER TABLE stage_work_forms ADD COLUMN IF NOT EXISTS month_year VARCHAR(50);
         ALTER TABLE stage_work_forms ADD COLUMN IF NOT EXISTS updated_by VARCHAR(100);
+        UPDATE stage_work_forms
+        SET month_year = NULL,
+            print_config = CASE WHEN print_config IS NOT NULL THEN print_config - 'mfgDate' ELSE NULL END
+        WHERE stage_number = 9
+          AND (month_year IS NOT NULL OR (print_config IS NOT NULL AND print_config ? 'mfgDate'));
       `);
     } catch (err) {
       logger.warn(`Could not ensure stage_work_forms table: ${err.message}`);
@@ -316,17 +321,21 @@ const StageFormModel = {
     const updater = data.updated_by || creator;
     const encryptedDlms = encryptDlmsConfig(data.dlms_config, null);
 
+    const sanitizedPrintConfig = sNum === 9 && data.print_config && typeof data.print_config === 'object'
+      ? (({ mfgDate, ...rest }) => rest)(data.print_config)
+      : (data.print_config || null);
+
     const payload = {
       form_id: formId,
       stage_number: sNum,
       stage_name: data.stage_name || `Stage ${sNum}`,
       form_title: data.form_title || `Stage ${sNum} Production Form`,
       batch_no: data.batch_no || 'BATCH-2026-01',
-      month_year: data.month_year ? String(data.month_year).trim() : null,
+      month_year: sNum === 9 ? null : (data.month_year ? String(data.month_year).trim() : null),
       target_quantity: Number(data.target_quantity) || 100,
       completed_quantity: Number(data.completed_quantity) || 0,
       description: data.description || '',
-      print_config: data.print_config || null,
+      print_config: sanitizedPrintConfig,
       dlms_config: encryptedDlms,
       assigned_operator_id: data.assigned_operator_id || null,
       assigned_operator_name: data.assigned_operator_name || null,
@@ -447,11 +456,11 @@ const StageFormModel = {
           `UPDATE stage_work_forms 
            SET form_title = COALESCE($1, form_title),
                batch_no = COALESCE($2, batch_no),
-               month_year = COALESCE($3, month_year),
+               month_year = CASE WHEN stage_number = 9 THEN NULL ELSE COALESCE($3, month_year) END,
                target_quantity = COALESCE($4, target_quantity),
                completed_quantity = COALESCE($5, completed_quantity),
                description = COALESCE($6, description),
-               print_config = COALESCE($7::jsonb, print_config),
+               print_config = CASE WHEN stage_number = 9 AND COALESCE($7::jsonb, print_config) IS NOT NULL THEN COALESCE($7::jsonb, print_config) - 'mfgDate' ELSE COALESCE($7::jsonb, print_config) END,
                dlms_config = CASE WHEN $13::boolean THEN $14::jsonb ELSE dlms_config END,
                status = COALESCE($8, status),
                assigned_operator_id = COALESCE($9, assigned_operator_id),
@@ -494,7 +503,14 @@ const StageFormModel = {
 
     if (form_title !== undefined) form.form_title = form_title;
     if (batch_no !== undefined) form.batch_no = batch_no;
-    if (month_year !== undefined) form.month_year = month_year;
+    if (Number(form.stage_number) === 9) {
+      form.month_year = null;
+      if (form.print_config && typeof form.print_config === 'object') {
+        delete form.print_config.mfgDate;
+      }
+    } else if (month_year !== undefined) {
+      form.month_year = month_year;
+    }
     if (target_quantity !== undefined) form.target_quantity = Number(target_quantity);
     if (completed_quantity !== undefined) form.completed_quantity = Number(completed_quantity);
     if (description !== undefined) form.description = description;
