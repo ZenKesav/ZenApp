@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
-import { stage09Service, jigService, stageManagementService } from '../../../services/apiServices';
+import { stage09Service, jigService, stageManagementService, supervisorTestService, qcTestService } from '../../../services/apiServices';
 import { LoadingSpinner } from '../../../components/CommonComponents';
 import { useAuth } from '../../../app/store';
 
@@ -14,10 +14,18 @@ export default function StageProductionDetailView() {
   const recordTypeParam = searchParams.get('type') || location.state?.recordType || '';
   const stageIdParam = searchParams.get('stage') || location.state?.stageId || '';
   const workIdParam = searchParams.get('workId') || location.state?.workId || '';
+  const isSupervisorContext = location.pathname.includes('supervisor-test');
+  const isQcContext = location.pathname.includes('qc-test');
   const returnToPath =
     location.state?.from ||
     searchParams.get('from') ||
-    (stageIdParam ? `/stage-production?stage=${stageIdParam}` : '/stage-production');
+    (isSupervisorContext
+      ? '/supervisor-test'
+      : isQcContext
+        ? '/qc-test'
+        : stageIdParam
+          ? `/stage-production?stage=${stageIdParam}`
+          : '/stage-production');
   const returnToLabel =
     location.state?.fromLabel ||
     (String(returnToPath).includes('supervisor-test')
@@ -58,19 +66,37 @@ export default function StageProductionDetailView() {
       setError('');
       try {
         let fetchedRecord = location.state?.record || null;
+        const isGenericTestType =
+          recordTypeParam === 'supervisor_test' ||
+          recordTypeParam === 'qc_test';
         const isStage9Type =
-          recordTypeParam === 'stage09' ||
-          String(stageIdParam) === '9' ||
-          String(stageIdParam) === '7' ||
-          Boolean(fetchedRecord?.meter_serial_no);
+          !isGenericTestType &&
+          (recordTypeParam === 'stage09' ||
+            String(stageIdParam) === '9' ||
+            String(stageIdParam) === '7' ||
+            (Boolean(fetchedRecord?.meter_serial_no) && fetchedRecord?._recordType !== 'supervisor_test' && fetchedRecord?._recordType !== 'qc_test'));
 
-        if (isStage9Type && id) {
+        if (recordTypeParam === 'supervisor_test' && !fetchedRecord && id) {
+          const supRes = await supervisorTestService.getTests({ search: id }).catch(() => []);
+          const supList = Array.isArray(supRes) ? supRes : (supRes?.tests || supRes?.data || []);
+          const matchedSup = supList.find(r => String(r.id) === String(id));
+          if (matchedSup) {
+            fetchedRecord = { ...matchedSup, _recordType: 'supervisor_test' };
+          }
+        } else if (recordTypeParam === 'qc_test' && !fetchedRecord && id) {
+          const qcRes = await qcTestService.getTests({ search: id }).catch(() => []);
+          const qcList = Array.isArray(qcRes) ? qcRes : (qcRes?.tests || qcRes?.data || []);
+          const matchedQc = qcList.find(r => String(r.id) === String(id));
+          if (matchedQc) {
+            fetchedRecord = { ...matchedQc, _recordType: 'qc_test' };
+          }
+        } else if (isStage9Type && id) {
           const res = await stage09Service.getRecordById(id).catch(() => null);
           if (res?.success && res?.data) {
             fetchedRecord = { ...res.data, _recordType: 'stage09' };
           }
-        } else if (id) {
-          // Try Stage 9 record by ID first if numeric, or JIG records
+        } else if (id && !fetchedRecord) {
+          // Try JIG records first, then Stage 9 record by ID
           const jigRes = await jigService.getJigRecords({ search: id }).catch(() => null);
           const jigList = Array.isArray(jigRes) ? jigRes : (jigRes?.records || jigRes?.data || []);
           const matchedJig = jigList.find(
@@ -146,15 +172,59 @@ export default function StageProductionDetailView() {
     );
   }
 
+  const isJigRecord =
+    record._recordType === 'jig' ||
+    Array.isArray(record.channels) ||
+    Boolean(record.cycle_uuid);
+
   const isMeterPrintRecord =
-    record._recordType === 'stage09' ||
-    Boolean(record.meter_serial_no) ||
-    String(record.stage_id) === '9' ||
-    String(record.stage_id) === '7';
+    !isJigRecord &&
+    (record._recordType === 'stage09' ||
+      Boolean(record.meter_serial_no) ||
+      String(record.stage_id) === '9' ||
+      String(record.stage_id) === '7');
+
+  const parsedTestDetails = (() => {
+    const raw = record.test_data || record.inspection_data || record.test_details;
+    if (!raw) return null;
+    if (typeof raw === 'string') {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return { details: raw };
+      }
+    }
+    return typeof raw === 'object' ? raw : { value: String(raw) };
+  })();
+
+  const formatMonthYear = (val) => {
+    const raw = val ? String(val).trim() : '';
+    if (!raw) return '-';
+    const mmyyMatch = raw.match(/^(\d{2})\/(\d{2})$/);
+    if (mmyyMatch) {
+      return `${mmyyMatch[1]}/20${mmyyMatch[2]}`;
+    }
+    return raw;
+  };
+
+  const parsedPrintConfig = (() => {
+    const cfg = workForm?.print_config || record.print_config;
+    if (!cfg) return null;
+    if (typeof cfg === 'string') {
+      try {
+        return JSON.parse(cfg);
+      } catch {
+        return null;
+      }
+    }
+    return cfg;
+  })();
 
   const effectiveWorkId = record.work_id || workForm?.form_id || '-';
   const effectiveBatchNo = record.batch_no || workForm?.batch_no || '-';
-  const effectiveMonthYear = record.month_year || workForm?.month_year || '-';
+  const effectiveMonthYear = formatMonthYear(
+    record.month_year || workForm?.month_year || parsedPrintConfig?.mfgDate || record.raw_dlms_data?.mfgDate
+  );
   const effectiveFormTitle = record.form_title || workForm?.form_title || record.stage_name || 'Meter Box Body Print Work Order';
   const effectiveTargetQty = record.target_quantity || workForm?.target_quantity || '-';
   const effectiveCompletedQty = record.completed_quantity ?? workForm?.completed_quantity ?? '-';
@@ -177,11 +247,13 @@ export default function StageProductionDetailView() {
             </div>
             <div>
               <div className="d-flex align-items-center gap-2 flex-wrap mb-1">
-                <h3 className="mb-0 text-dark fw-bold">
+                <h5 className="mb-0 text-dark fw-bold">
                   {isMeterPrintRecord
                     ? `Meter S/N: ${record.meter_serial_no}`
-                    : `Cycle ID: ${record.cycle_uuid || `ZMRJIG${String(record.cycle_id || record.id).padStart(4, '0')}`}`}
-                </h3>
+                    : isJigRecord
+                      ? `Cycle ID: ${record.cycle_uuid || `ZMRJIG${String(record.cycle_id || record.id).padStart(4, '0')}`}`
+                      : `Record #${record.id}${record.meter_no ? ` — ${record.meter_no}` : ''}`}
+                </h5>
                 <span className="badge bg-primary text-white font-mono px-2.5 py-1 fs-6">
                   Stage #{effectiveStageId}
                 </span>
@@ -296,44 +368,36 @@ export default function StageProductionDetailView() {
               <span className="text-muted small d-block mb-1">Record Saved Timestamp</span>
               <strong className="text-secondary font-mono small">{formatDateTime(record.created_at)}</strong>
             </div>
-          </div>
 
-          {(workForm || record.work_created_by || record.work_created_at) && (
-            <div className="row g-3 mt-2 pt-3 border-top">
-              <div className="col-md-6">
-                <div className="p-3 bg-light rounded-3 border h-100">
-                  <div className="d-flex align-items-center justify-content-between">
-                    <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-0.5 font-sans fw-semibold">
-                      <i className="ti ti-user-plus me-1"></i>CREATED BY
-                    </span>
-                    <span className="font-mono text-secondary small">
-                      <i className="ti ti-calendar me-1"></i>
-                      {formatDateTime(record.work_created_at || workForm?.created_at || record.created_at)}
-                    </span>
-                  </div>
-                  <div className="fw-bold text-dark mt-2 fs-6">
+            {(workForm || record.work_created_by || record.work_created_at) && (
+              <>
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Created By</span>
+                  <strong className="text-dark">
                     {record.work_created_by || workForm?.created_by || 'AdminIT (EMP001)'}
-                  </div>
+                  </strong>
                 </div>
-              </div>
-              <div className="col-md-6">
-                <div className="p-3 bg-light rounded-3 border h-100">
-                  <div className="d-flex align-items-center justify-content-between">
-                    <span className="badge bg-success-subtle text-success border border-success-subtle px-2 py-0.5 font-sans fw-semibold">
-                      <i className="ti ti-refresh me-1"></i>LAST UPDATED BY
-                    </span>
-                    <span className="font-mono text-secondary small">
-                      <i className="ti ti-clock me-1"></i>
-                      {formatDateTime(record.work_updated_at || workForm?.updated_at || workForm?.created_at || record.created_at)}
-                    </span>
-                  </div>
-                  <div className="fw-bold text-dark mt-2 fs-6">
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Created At</span>
+                  <strong className="text-secondary font-mono small">
+                    {formatDateTime(record.work_created_at || workForm?.created_at || record.created_at)}
+                  </strong>
+                </div>
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Last Updated By</span>
+                  <strong className="text-dark">
                     {record.work_updated_by || workForm?.updated_by || workForm?.created_by || 'AdminIT (EMP001)'}
-                  </div>
+                  </strong>
                 </div>
-              </div>
-            </div>
-          )}
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Last Updated At</span>
+                  <strong className="text-secondary font-mono small">
+                    {formatDateTime(record.work_updated_at || workForm?.updated_at || workForm?.created_at || record.created_at)}
+                  </strong>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -353,36 +417,26 @@ export default function StageProductionDetailView() {
             </div>
             <div className="card-body p-4">
               <div className="row g-4">
-                <div className="col-12 col-sm-6 col-md-4">
-                  <div className="p-3 rounded-3 border bg-light-subtle h-100">
-                    <span className="text-muted small d-block mb-1">Meter Serial Number (S/N)</span>
-                    <strong className="text-primary font-mono fs-5 d-block">{record.meter_serial_no || '-'}</strong>
-                    <small className="text-muted font-mono">
-                      OBIS: {record.raw_dlms_data?.meter_serial_obis || '0.0.96.1.0.255'}
-                    </small>
-                  </div>
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Meter Serial Number (S/N)</span>
+                  <strong className="text-primary font-mono fs-5 d-block">{record.meter_serial_no || '-'}</strong>
                 </div>
 
-                <div className="col-12 col-sm-6 col-md-4">
-                  <div className="p-3 rounded-3 border bg-light-subtle h-100">
-                    <span className="text-muted small d-block mb-1">Modem IMEI Number</span>
-                    <strong className="text-success font-mono fs-5 d-block">{record.imei_no || '-'}</strong>
-                    <small className="text-muted font-mono">
-                      OBIS: {record.raw_dlms_data?.imei_obis || '0.0.155.1.2.255'}
-                    </small>
-                  </div>
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Modem IMEI Number</span>
+                  <strong className="text-success font-mono fs-5 d-block">{record.imei_no || '-'}</strong>
                 </div>
 
-                <div className="col-12 col-sm-6 col-md-4">
-                  <div className="p-3 rounded-3 border bg-light-subtle h-100">
-                    <span className="text-muted small d-block mb-1">NIC Card Serial Number</span>
-                    <strong className="text-dark font-mono fs-5 d-block">
-                      {record.nic_sr_no && record.nic_sr_no !== `NIC-${record.meter_serial_no}` ? record.nic_sr_no : '-'}
-                    </strong>
-                    <small className="text-muted font-mono">
-                      OBIS: {record.raw_dlms_data?.nic_sr_obis || '0.0.155.1.1.255'}
-                    </small>
-                  </div>
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">NIC Card Serial Number</span>
+                  <strong className="text-dark font-mono fs-5 d-block">
+                    {record.nic_sr_no && record.nic_sr_no !== `NIC-${record.meter_serial_no}` ? record.nic_sr_no : '-'}
+                  </strong>
+                </div>
+
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Manufacturing Date (MM/YYYY)</span>
+                  <strong className="text-dark font-mono fs-5 d-block">{effectiveMonthYear}</strong>
                 </div>
 
                 <div className="col-12 col-sm-6 col-md-3">
@@ -393,23 +447,17 @@ export default function StageProductionDetailView() {
                       {record.print}
                     </span>
                   ) : (
-                    <span className="badge bg-secondary-subtle text-secondary border px-3 py-1.5 font-mono">
-                      NULL (Pending Print)
+                    <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-3 py-1.5 font-mono">
+                      <i className="ti ti-clock me-1"></i>
+                      Pending Print
                     </span>
                   )}
                 </div>
 
                 <div className="col-12 col-sm-6 col-md-3">
-                  <span className="text-muted small d-block mb-1">Laser Printed At (printAt)</span>
-                  <strong className="text-dark font-mono">
+                  <span className="text-muted small d-block mb-1">Laser Printed At</span>
+                  <strong className="text-secondary font-mono small">
                     {printAtVal ? formatDateTime(printAtVal) : '-'}
-                  </strong>
-                </div>
-
-                <div className="col-12 col-sm-6 col-md-3">
-                  <span className="text-muted small d-block mb-1">Optical Probe Interface</span>
-                  <strong className="text-dark font-mono">
-                    {record.raw_dlms_data?.port || 'COM3'} ({record.raw_dlms_data?.baudRate || 9600} Baud)
                   </strong>
                 </div>
 
@@ -423,7 +471,7 @@ export default function StageProductionDetailView() {
             </div>
           </div>
         </>
-      ) : (
+      ) : isJigRecord ? (
         /* 8-Channel JIG Telemetry Output Grid for Stage 4 / JIG Records */
         <div className="card shadow-sm border mb-4">
           <div className="card-header bg-white py-3 border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2">
@@ -507,6 +555,71 @@ export default function StageProductionDetailView() {
                   </div>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Generic Supervisor / QC Test Details Card */
+        <div className="card shadow-sm border mb-4">
+          <div className="card-header bg-white py-3 border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2">
+            <div className="d-flex align-items-center gap-2">
+              <i className="ti ti-clipboard-check fs-4 text-primary"></i>
+              <h5 className="mb-0 fw-bold text-dark">
+                {record._recordType === 'qc_test' ? 'QC Inspection Details' : 'Supervisor Test Details'}
+              </h5>
+            </div>
+            <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-2.5 py-1 font-mono">
+              Record #{record.id}
+            </span>
+          </div>
+          <div className="card-body p-4">
+            <div className="row g-4">
+              {record.meter_no && (
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Meter Number</span>
+                  <strong className="text-primary font-mono">{record.meter_no}</strong>
+                </div>
+              )}
+              {(record.meter_serial_no || record.serial_no) && (
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Meter Serial Number (S/N)</span>
+                  <strong className="text-dark font-mono">{record.meter_serial_no || record.serial_no}</strong>
+                </div>
+              )}
+              {record.imei_no && (
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">Modem IMEI Number</span>
+                  <strong className="text-success font-mono">{record.imei_no}</strong>
+                </div>
+              )}
+              {record.nic_sr_no && (
+                <div className="col-12 col-sm-6 col-md-3">
+                  <span className="text-muted small d-block mb-1">NIC Card Serial Number</span>
+                  <strong className="text-dark font-mono">{record.nic_sr_no}</strong>
+                </div>
+              )}
+              {parsedTestDetails &&
+                Object.entries(parsedTestDetails)
+                  .filter(([, v]) => v !== null && v !== undefined && v !== '')
+                  .map(([key, val]) => (
+                    <div className="col-12 col-sm-6 col-md-3" key={key}>
+                      <span className="text-muted small d-block mb-1 text-capitalize">
+                        {key.replace(/_/g, ' ')}
+                      </span>
+                      <strong className="text-dark font-mono small">
+                        {typeof val === 'object' ? JSON.stringify(val) : String(val)}
+                      </strong>
+                    </div>
+                  ))}
+              {record.remarks && (
+                <div className="col-12">
+                  <span className="text-muted small d-block mb-1">Remarks</span>
+                  <strong className="text-dark">{record.remarks}</strong>
+                </div>
+              )}
+              {!parsedTestDetails && !record.remarks && !record.meter_no && !record.meter_serial_no && (
+                <div className="col-12 text-muted small">No additional test parameters recorded.</div>
+              )}
             </div>
           </div>
         </div>

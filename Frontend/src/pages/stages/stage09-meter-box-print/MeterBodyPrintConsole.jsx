@@ -3869,12 +3869,12 @@ export default function MeterBodyPrintConsole({
         setPcbControllerAck(false);
         setPcbFlowState('WAIT_READY');
         setReadMeterStatusMsg({
-          text: '⚠️ Cycle Aborted — waiting for next MICHANE_READY',
+          text: '✅ Abort completed — waiting for next MACHINE_READY',
           time: nowStr,
-          type: 'ERROR'
+          type: 'SUCCESS'
         });
         setPrintLogs(prev => [
-          { id: Date.now() + Math.random(), time: nowStr, msg: '[PCB ABORTED] Cycle cancelled by PCB controller. Waiting for next "MICHANE_READY"...', status: 'WARNING' },
+          { id: Date.now() + Math.random(), time: nowStr, msg: '[PCB ABORTED] Abort completed. Waiting for next "MACHINE_READY"...', status: 'WARNING' },
           ...prev
         ]);
       } else if ((upper === 'PRINT_COMPLETED' || upper === 'PRINT_COMPLETEED') && state === 'PRINTING') {
@@ -5233,15 +5233,15 @@ export default function MeterBodyPrintConsole({
                           type="button"
                           className="btn btn-danger px-3.5 py-2 fw-bold shadow-sm d-inline-flex align-items-center gap-2 text-nowrap"
                           onClick={handleAbortPcbCycle}
-                          disabled={!pcbStatus.connected || (pcbFlowState !== 'WAIT_10S' && pcbFlowState !== 'READING_METER')}
+                          disabled={!pcbStatus.connected || (pcbFlowState !== 'WAIT_10S' && pcbFlowState !== 'READING_METER' && pcbFlowState !== 'PRINTING')}
                           title={
                             !pcbStatus.connected
                               ? 'Connect PCB Port to enable Abort'
-                              : pcbFlowState === 'PRINTING'
-                                ? 'Abort disabled after START_PRINT is sent'
-                                : (pcbFlowState !== 'WAIT_10S' && pcbFlowState !== 'READING_METER')
-                                  ? 'Abort is enabled only after MACHINE_READY / METER_READY and before START_PRINT'
-                                  : 'Abort current cycle, send ABORT to PCB Port, and wait for next MICHANE_READY'
+                              : pcbFlowState === 'ABORTING'
+                                ? 'Aborting cycle — waiting for ABORTED from PCB Port'
+                                : (pcbFlowState !== 'WAIT_10S' && pcbFlowState !== 'READING_METER' && pcbFlowState !== 'PRINTING')
+                                  ? 'Abort is enabled only after MACHINE_READY / METER_READY until Laser Print completes'
+                                  : 'Abort current cycle, send ABORT to PCB Port, and wait for next MACHINE_READY'
                           }
                         >
                           <i className="ti ti-ban fs-5"></i>

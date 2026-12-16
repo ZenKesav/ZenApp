@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supervisorTestService, stageManagementService, stage09Service, jigService } from '../../services/apiServices';
-import { Modal, SkeletonTable, Pagination, TableFilterBar, TableFilterSelect, TableStatusSelect } from '../../components/CommonComponents';
+import { SkeletonTable, Pagination, TableFilterBar, TableFilterSelect, TableStatusSelect } from '../../components/CommonComponents';
 import { useAuth } from '../../app/store';
 import { getUserAssignedStages, isFullAccessUser, formatStageDisplay } from '../../utils/stageUtils';
 
@@ -23,9 +23,6 @@ export default function SupervisorTest() {
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-
-  // Selected Record View Modal state
-  const [selectedRecord, setSelectedRecord] = useState(null);
 
   const rawRole = (user?.role || '').toUpperCase().replace(/\s+/g, '_');
   const isSupervisor = rawRole === 'SUPERVISOR' || rawRole.includes('SUPERVISOR');
@@ -66,19 +63,19 @@ export default function SupervisorTest() {
         }).catch(() => []),
         shouldFetchStage09
           ? stage09Service.getAllRecords({
-              role_type: 'SUPERVISOR',
-              ...(stageFilter ? { stage_id: stageFilter } : {}),
-              ...(statusFilter ? { status: statusFilter } : {}),
-              ...(search ? { search } : {})
-            }).catch(() => ({ data: [] }))
+            role_type: 'SUPERVISOR',
+            ...(stageFilter ? { stage_id: stageFilter } : {}),
+            ...(statusFilter ? { status: statusFilter } : {}),
+            ...(search ? { search } : {})
+          }).catch(() => ({ data: [] }))
           : Promise.resolve({ data: [] }),
         shouldFetchJig
           ? jigService.getJigRecords({
-              role_type: 'SUPERVISOR',
-              ...(stageFilter ? { stage_id: stageFilter } : {}),
-              ...(statusFilter ? { status: statusFilter } : {}),
-              ...(search ? { search } : {})
-            }).catch(() => [])
+            role_type: 'SUPERVISOR',
+            ...(stageFilter ? { stage_id: stageFilter } : {}),
+            ...(statusFilter ? { status: statusFilter } : {}),
+            ...(search ? { search } : {})
+          }).catch(() => [])
           : Promise.resolve([])
       ]);
 
@@ -143,10 +140,10 @@ export default function SupervisorTest() {
       const combined = [...stg9List, ...jigList, ...normalizedSup]
         .filter(isSupervisorRoleRecord)
         .sort((a, b) => {
-        const tA = a.created_at ? new Date(a.created_at).getTime() : 0;
-        const tB = b.created_at ? new Date(b.created_at).getTime() : 0;
-        return tB - tA;
-      });
+          const tA = a.created_at ? new Date(a.created_at).getTime() : 0;
+          const tB = b.created_at ? new Date(b.created_at).getTime() : 0;
+          return tB - tA;
+        });
 
       setTests(combined);
       setLoading(false);
@@ -214,24 +211,32 @@ export default function SupervisorTest() {
   };
 
   const handleViewRecord = (r) => {
-    if (r._recordType === 'stage09' || r._recordType === 'jig') {
-      const recId = r.id || r.cycle_id || r.cycle_uuid;
-      const recType = r._recordType === 'stage09' ? 'stage09' : 'jig';
-      const recStage = r.stage_id || (recType === 'stage09' ? 9 : 4);
-      navigate(`/stage-production/details-view/${encodeURIComponent(recId)}?type=${recType}&stage=${recStage}`, {
-        state: {
-          record: r,
-          recordType: recType,
-          stageId: recStage,
-          workId: r.work_id || activeStageWorkOrder?.form_id || null,
-          workForm: activeStageWorkOrder || null,
-          from: '/supervisor-test',
-          fromLabel: 'Back to Supervisor Test'
-        }
-      });
-    } else {
-      setSelectedRecord(r);
+    let parsedTd = r.test_data || r.test_details;
+    if (typeof parsedTd === 'string') {
+      try { parsedTd = JSON.parse(parsedTd); } catch { parsedTd = null; }
     }
+    const isDirectStage09 = r._recordType === 'stage09' && !r.test_data && !r.test_details;
+    const recType = r._recordType === 'jig'
+      ? 'jig'
+      : isDirectStage09
+        ? 'stage09'
+        : 'supervisor_test';
+    const recId = (recType === 'stage09' && parsedTd?.record_id)
+      ? parsedTd.record_id
+      : (r.id || r.cycle_id || r.cycle_uuid);
+    const recStage = r.stage_id || (recType === 'stage09' ? 9 : 4);
+
+    navigate(`/supervisor-test-view-details/${encodeURIComponent(recId)}?type=${recType}&stage=${recStage}`, {
+      state: {
+        record: { ...r, _recordType: recType },
+        recordType: recType,
+        stageId: recStage,
+        workId: r.work_id || null,
+        workForm: null,
+        from: '/supervisor-test',
+        fromLabel: 'Back to Supervisor Test'
+      }
+    });
   };
 
   return (
@@ -423,78 +428,6 @@ export default function SupervisorTest() {
             }}
           />
         </div>
-      )}
-
-      {/* View Record Details Modal (for non-stage09/jig generic supervisor records) */}
-      {selectedRecord && (
-        <Modal
-          isOpen={Boolean(selectedRecord)}
-          onClose={() => setSelectedRecord(null)}
-          title={`Supervisor Test Record #${selectedRecord.id} - ${selectedRecord.meter_no || selectedRecord.meter_serial_no || ''}`}
-          size="lg"
-        >
-          <div className="p-2">
-            <div className="d-flex justify-content-between align-items-center p-3 mb-3 rounded-3 bg-light border">
-              <div>
-                <span className="badge bg-primary px-3 py-1.5 fw-bold fs-6 me-2">
-                  {selectedRecord.meter_no || selectedRecord.work_id || `SUP-${selectedRecord.id}`}
-                </span>
-                <span className="badge bg-outline-secondary px-2.5 py-1 text-dark border">
-                  SN: {selectedRecord.meter_serial_no || selectedRecord.serial_no || 'N/A'}
-                </span>
-              </div>
-              <div>
-                <span className={`badge ${selectedRecord.status === 'PASS' ? 'bg-success' : selectedRecord.status === 'FAIL' ? 'bg-danger' : 'bg-warning text-dark'} px-3 py-1.5 fw-bold fs-6`}>
-                  {selectedRecord.status}
-                </span>
-              </div>
-            </div>
-
-            <div className="row g-3 mb-3">
-              <div className="col-md-6">
-                <div className="p-3 border rounded bg-white">
-                  <small className="text-muted text-uppercase fw-bold d-block mb-1">Supervisor Info</small>
-                  <div className="fw-bold text-dark">{selectedRecord.supervisor_name}</div>
-                  <div className="text-muted font-mono small">Employee ID: {selectedRecord.supervisor_id}</div>
-                </div>
-              </div>
-              <div className="col-md-6">
-                <div className="p-3 border rounded bg-white">
-                  <small className="text-muted text-uppercase fw-bold d-block mb-1">Testing Stage</small>
-                  <div className="fw-bold text-primary">{selectedRecord.stage_name}</div>
-                  <div className="text-muted font-mono small">Saved: {formatDate(selectedRecord.created_at)}</div>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-3 border rounded bg-light mb-3 font-mono" style={{ fontSize: '13px' }}>
-              <div className="fw-bold text-dark mb-2">Recorded Hardware Telemetry Data:</div>
-              <pre className="mb-0 text-dark bg-white p-2.5 rounded border">
-                {(() => {
-                  try {
-                    const parsed = typeof selectedRecord.test_data === 'string' ? JSON.parse(selectedRecord.test_data) : selectedRecord.test_data;
-                    return JSON.stringify(parsed, null, 2);
-                  } catch (e) {
-                    return String(selectedRecord.test_data || 'No extra telemetry');
-                  }
-                })()}
-              </pre>
-            </div>
-
-            {selectedRecord.remarks && (
-              <div className="p-3 border rounded bg-white mb-3">
-                <small className="text-muted text-uppercase fw-bold d-block mb-1">Supervisor Remarks</small>
-                <div className="text-dark small">{selectedRecord.remarks}</div>
-              </div>
-            )}
-
-            <div className="d-flex justify-content-end pt-2">
-              <button className="btn btn-secondary px-4" onClick={() => setSelectedRecord(null)}>
-                Close
-              </button>
-            </div>
-          </div>
-        </Modal>
       )}
     </>
   );

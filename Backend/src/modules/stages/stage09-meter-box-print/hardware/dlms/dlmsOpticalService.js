@@ -1582,14 +1582,24 @@ class DlmsOpticalService {
       return sa.toLowerCase() === sb.toLowerCase();
     };
 
-    // Query existing records matching any of the 3 numbers
+    // Query existing OPERATOR records matching any of the 3 numbers (ignore SUPERVISOR / QC test records)
     const queryText = `
-      SELECT id, work_id, stage_id, meter_serial_no, device_no, imei_no, nic_sr_no, print, print_at, operator_id, user_role, created_at, updated_at
-      FROM stage09_meter_records
-      WHERE LOWER(meter_serial_no) = LOWER($1)
-         OR ($2::text IS NOT NULL AND $2::text <> '' AND LOWER(imei_no) = LOWER($2))
-         OR ($3::text IS NOT NULL AND $3::text <> '' AND LOWER(nic_sr_no) = LOWER($3))
-      ORDER BY id DESC
+      SELECT r.id, r.work_id, r.stage_id, r.meter_serial_no, r.device_no, r.imei_no, r.nic_sr_no, r.print, r.print_at, r.operator_id, r.user_role, r.created_at, r.updated_at
+      FROM stage09_meter_records r
+      LEFT JOIN users u
+        ON LOWER(u.employee_id) = LOWER(r.operator_id)
+        OR LOWER(u.user_name) = LOWER(r.operator_id)
+        OR LOWER(u.name) = LOWER(r.operator_id)
+        OR CAST(u.id AS TEXT) = r.operator_id
+      WHERE (
+        LOWER(r.meter_serial_no) = LOWER($1)
+        OR ($2::text IS NOT NULL AND $2::text <> '' AND LOWER(r.imei_no) = LOWER($2))
+        OR ($3::text IS NOT NULL AND $3::text <> '' AND LOWER(r.nic_sr_no) = LOWER($3))
+      )
+      AND UPPER(COALESCE(r.user_role, u.role, 'OPERATOR')) NOT LIKE '%SUPERVISOR%'
+      AND UPPER(COALESCE(r.user_role, u.role, 'OPERATOR')) NOT LIKE '%QC%'
+      AND UPPER(COALESCE(r.user_role, u.role, 'OPERATOR')) NOT LIKE '%QUALITY%'
+      ORDER BY r.id DESC
     `;
     const queryRes = await runner.query(queryText, [cleanSerial, cleanImei || '', cleanNic || '']);
     let matches = queryRes.rows || [];
@@ -2154,7 +2164,8 @@ class DlmsOpticalService {
         imei_no: cleanImei,
         nic_sr_no: cleanNic,
         excludeRecordId: recordId,
-        dbClient: client
+        dbClient: client,
+        user_role: this.normalizeRoleType(user_role || current.user_role)
       });
 
       const updateRes = await client.query(
