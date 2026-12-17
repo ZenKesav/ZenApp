@@ -5272,7 +5272,7 @@ export default function MeterBodyPrintConsole({
                     )}
                   </div>
                   {isLaserActive && (
-                    <div className="w-100 mt-2 px-3 py-2 rounded-3 bg-danger-subtle border border-danger-subtle d-flex align-items-center justify-content-between flex-wrap gap-2 text-dark">
+                    <div className="w-100 mt-2 px-3 py-2 rounded-3 bg-light-subtle border d-flex align-items-center justify-content-between flex-wrap gap-2 text-dark">
                       <div className="d-flex align-items-center gap-2">
                         <span className="spinner-grow spinner-grow-sm text-danger" role="status"></span>
                         <strong className="text-danger small">
