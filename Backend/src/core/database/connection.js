@@ -327,6 +327,14 @@ async function initDatabase() {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
+
+      INSERT INTO permissions (code, name, category) VALUES
+        ('USER_DELETE', 'Delete Users', 'User Management'),
+        ('USER_PASSWORD_EDIT', 'Edit User Password', 'User Management'),
+        ('STAGE_CREATE', 'Create Stages', 'Production'),
+        ('STAGE_EDIT', 'Edit Stages', 'Production'),
+        ('STAGE_DELETE', 'Delete Stages', 'Production')
+      ON CONFLICT (code) DO NOTHING;
     `);
 
     client.release();

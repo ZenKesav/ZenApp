@@ -186,33 +186,37 @@ const Sidebar = () => {
         )}
 
         {/* SYSTEM & SUPERVISOR SECTION FOR SUPERVISORS */}
-        {isSupervisor && !isAdmin && (
+        {isSupervisor && !isAdmin && (hasPermission('USER_VIEW') || hasPermission('STAGE_VIEW')) && (
           <>
             <li className="sidebar-section-header">
               <span className="nav-text">System & Supervisor</span>
             </li>
-            <li>
-              <NavLink
-                to="/users"
-                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                onClick={handleLinkClick}
-                title="User Management"
-              >
-                <i className="ti ti-users"></i>
-                <span className="nav-text">User Management</span>
-              </NavLink>
-            </li>
-            <li>
-              <NavLink
-                to="/stage-management"
-                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-                onClick={handleLinkClick}
-                title="Stage Management"
-              >
-                <i className="ti ti-subtask"></i>
-                <span className="nav-text">Stage Management</span>
-              </NavLink>
-            </li>
+            {hasPermission('USER_VIEW') && (
+              <li>
+                <NavLink
+                  to="/users"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  onClick={handleLinkClick}
+                  title="User Management"
+                >
+                  <i className="ti ti-users"></i>
+                  <span className="nav-text">User Management</span>
+                </NavLink>
+              </li>
+            )}
+            {hasPermission('STAGE_VIEW') && (
+              <li>
+                <NavLink
+                  to="/stage-management"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  onClick={handleLinkClick}
+                  title="Stage Management"
+                >
+                  <i className="ti ti-subtask"></i>
+                  <span className="nav-text">Stage Management</span>
+                </NavLink>
+              </li>
+            )}
           </>
         )}
 
@@ -288,12 +292,12 @@ const Sidebar = () => {
           </>
         )}
 
-        {isAdmin && (
+        {(isAdmin || hasPermission('ROLE_MANAGE') || hasPermission('SYSTEM_SETTINGS') || (!isSupervisor && (hasPermission('USER_VIEW') || hasPermission('STAGE_VIEW')))) && (
           <>
             <li className="sidebar-section-header">
               <span className="nav-text">System & Admin</span>
             </li>
-            {(isAdmin || hasPermission('USER_VIEW')) && (
+            {(isAdmin || (!isSupervisor && hasPermission('USER_VIEW'))) && (
               <>
                 <li>
                   <NavLink
@@ -334,7 +338,7 @@ const Sidebar = () => {
                 </NavLink>
               </li>
             )}
-            {(isAdmin || isSupervisor || hasPermission('STAGE_VIEW') || hasPermission('SYSTEM_SETTINGS')) && (
+            {(isAdmin || (!isSupervisor && hasPermission('STAGE_VIEW'))) && (
               <li>
                 <NavLink
                   to="/stage-management"
@@ -357,6 +361,19 @@ const Sidebar = () => {
                 >
                   <i className="ti ti-settings"></i>
                   <span className="nav-text">Settings</span>
+                </NavLink>
+              </li>
+            )}
+            {(isAdmin || hasPermission('ROLE_MANAGE')) && (
+              <li>
+                <NavLink
+                  to="/permissions"
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  onClick={handleLinkClick}
+                  title="Permissions"
+                >
+                  <i className="ti ti-lock-access"></i>
+                  <span className="nav-text">Permissions</span>
                 </NavLink>
               </li>
             )}

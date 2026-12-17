@@ -1,4 +1,5 @@
 const AdminService = require('../services/admin.service');
+const { userHasPermission } = require('../../../core/middlewares/auth.middleware');
 
 const UserManagementController = {
   async getUsers(req, res, next) {
@@ -30,7 +31,20 @@ const UserManagementController = {
 
   async updateUser(req, res, next) {
     try {
-      const updatedUser = await AdminService.updateUser(req.params.id, req.body);
+      const body = req.body || {};
+      if (body.password && !(await userHasPermission(req.user, 'USER_PASSWORD_EDIT'))) {
+        return res.status(403).json({ success: false, message: 'Permission denied. Required: USER_PASSWORD_EDIT' });
+      }
+      const hasStageAssignFields = body.assigned_stages !== undefined || body.assigned_stage !== undefined || body.stage_id !== undefined;
+      const nonStageKeys = Object.keys(body).filter(k => !['assigned_stages', 'assigned_stage', 'stage_id', 'updated_by', 'reassigned_by', 'reassigned_at', 'password'].includes(k));
+      if (nonStageKeys.length > 0 && !(await userHasPermission(req.user, 'USER_EDIT'))) {
+        return res.status(403).json({ success: false, message: 'Permission denied. Required: USER_EDIT' });
+      }
+      if (hasStageAssignFields && !(await userHasPermission(req.user, 'STAGE_ASSIGN', 'USER_EDIT'))) {
+        return res.status(403).json({ success: false, message: 'Permission denied. Required: STAGE_ASSIGN' });
+      }
+
+      const updatedUser = await AdminService.updateUser(req.params.id, body);
       return res.status(200).json({ success: true, message: 'User updated successfully', user: updatedUser, data: updatedUser });
     } catch (err) {
       return res.status(400).json({ success: false, message: err.message });

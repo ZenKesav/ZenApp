@@ -72,8 +72,8 @@ export const assignmentService = {
 };
 
 export const permissionService = {
-  getPermissions: () => request('/permissions'),
-  updatePermissions: (role, permissions) => request(`/permissions/${role}`, { method: 'PUT', body: JSON.stringify({ permissions }) })
+  getPermissions: () => request('/admin/permissions'),
+  updatePermissions: (role, permissions) => request(`/roles/${encodeURIComponent(role)}/permissions`, { method: 'PUT', body: JSON.stringify({ permissions }) })
 };
 
 export const adminService = {

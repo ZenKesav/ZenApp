@@ -12,7 +12,12 @@ import { UTILITY_LOGO_OPTIONS } from '../../components/stages/stage09-meter-box-
 
 export default function StageManagement() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const canViewStage = hasPermission('STAGE_VIEW');
+  const canCreateStage = hasPermission('STAGE_CREATE');
+  const canEditStage = hasPermission('STAGE_EDIT');
+  const canDeleteStage = hasPermission('STAGE_DELETE');
+  const canAssignStage = hasPermission('STAGE_ASSIGN');
   const rawRole = (user?.role || '').toUpperCase().replace(/\s+/g, '_');
   const isSupervisor = rawRole === 'SUPERVISOR' || rawRole.includes('SUPERVISOR');
   const isAdmin = rawRole === 'ADMIN' || rawRole.includes('ADMIN') || rawRole.includes('IT');
@@ -872,21 +877,25 @@ export default function StageManagement() {
                         </td>
                         <td className="text-end pe-4">
                           <div className="d-flex align-items-center justify-content-end gap-1">
-                            <button
-                              onClick={() => handleOpenView(s)}
-                              className="btn btn-sm btn-action-view border-0 text-primary"
-                              title="View Stage Details & Work Forms"
-                              style={{ width: '32px', height: '32px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
-                            >
-                              <i className="ti ti-eye fs-5"></i>
-                            </button>
-                            <button
-                              onClick={() => handleDeleteStage(s)}
-                              className="btn btn-sm btn-action-delete border-0"
-                              title="Delete Stage"
-                            >
-                              <i className="ti ti-trash fs-5"></i>
-                            </button>
+                            {canViewStage && (
+                              <button
+                                onClick={() => handleOpenView(s)}
+                                className="btn btn-sm btn-action-view border-0 text-primary"
+                                title="View Stage Details & Work Forms"
+                                style={{ width: '32px', height: '32px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
+                              >
+                                <i className="ti ti-eye fs-5"></i>
+                              </button>
+                            )}
+                            {canDeleteStage && (
+                              <button
+                                onClick={() => handleDeleteStage(s)}
+                                className="btn btn-sm btn-action-delete border-0"
+                                title="Delete Stage"
+                              >
+                                <i className="ti ti-trash fs-5"></i>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1085,14 +1094,16 @@ export default function StageManagement() {
                       <span>Meter Body Laser Preview</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary fw-semibold d-inline-flex align-items-center gap-1.5 shadow-xs px-3 py-1.5"
-                    onClick={handleOpenCreateForm}
-                  >
-                    <i className="ti ti-plus"></i>
-                    <span>Create New Form / Work Order</span>
-                  </button>
+                  {canCreateStage && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary fw-semibold d-inline-flex align-items-center gap-1.5 shadow-xs px-3 py-1.5"
+                      onClick={handleOpenCreateForm}
+                    >
+                      <i className="ti ti-plus"></i>
+                      <span>Create New Form / Work Order</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1106,13 +1117,15 @@ export default function StageManagement() {
                     <p className="small text-secondary mb-3">
                       Create multiple work forms for Stage #{viewingStage.stage_number}. Once created, {userRoleLabel} can assign Work IDs to operators.
                     </p>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-outline-primary fw-semibold"
-                      onClick={handleOpenCreateForm}
-                    >
-                      <i className="ti ti-plus me-1"></i>Create First Work Form
-                    </button>
+                    {canCreateStage && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-primary fw-semibold"
+                        onClick={handleOpenCreateForm}
+                      >
+                        <i className="ti ti-plus me-1"></i>Create First Work Form
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="table-responsive">
@@ -1177,8 +1190,8 @@ export default function StageManagement() {
                                     onClick={() => handleToggleFormStatus(form)}
                                     disabled={isToggling}
                                     className={`btn btn-sm px-2.5 py-1 rounded-pill d-inline-flex align-items-center gap-1.5 fw-semibold shadow-2xs ${isActive
-                                        ? 'btn-success-subtle text-success border border-success-subtle'
-                                        : 'btn-secondary-subtle text-secondary border border-secondary-subtle'
+                                      ? 'btn-success-subtle text-success border border-success-subtle'
+                                      : 'btn-secondary-subtle text-secondary border border-secondary-subtle'
                                       }`}
                                     style={{
                                       fontSize: '11.5px',
@@ -1196,8 +1209,8 @@ export default function StageManagement() {
                                     ) : (
                                       <i
                                         className={`ti ${isActive
-                                            ? 'ti-toggle-right text-success fs-5'
-                                            : 'ti-toggle-left text-muted fs-5'
+                                          ? 'ti-toggle-right text-success fs-5'
+                                          : 'ti-toggle-left text-muted fs-5'
                                           }`}
                                       ></i>
                                     )}
@@ -1208,7 +1221,7 @@ export default function StageManagement() {
                             </td>
                             <td className="text-end pe-3">
                               <div className="d-flex align-items-center justify-content-end gap-1">
-                                {form.assigned_operator_id ? (
+                                {canAssignStage && (form.assigned_operator_id ? (
                                   <button
                                     type="button"
                                     className="btn btn-sm btn-outline-warning d-inline-flex align-items-center gap-1 px-2.5 py-1 font-sans fw-semibold"
@@ -1228,7 +1241,7 @@ export default function StageManagement() {
                                     <i className="ti ti-user-plus"></i>
                                     <span>Assign</span>
                                   </button>
-                                )}
+                                ))}
                                 {isBodyPrintStage && (
                                   <button
                                     type="button"
@@ -1240,14 +1253,16 @@ export default function StageManagement() {
                                     <span>Preview</span>
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-action-delete border-0 text-danger ms-1"
-                                  onClick={() => handleDeleteForm(form)}
-                                  title="Delete Work Form"
-                                >
-                                  <i className="ti ti-trash"></i>
-                                </button>
+                                {canDeleteStage && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-action-delete border-0 text-danger ms-1"
+                                    onClick={() => handleDeleteForm(form)}
+                                    title="Delete Work Form"
+                                  >
+                                    <i className="ti ti-trash"></i>
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>

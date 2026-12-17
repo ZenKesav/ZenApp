@@ -1,4 +1,4 @@
-const { query } = require('../../../core/database/connection');
+const { query, pgQuery } = require('../../../core/database/connection');
 
 const RoleModel = {
 
@@ -89,8 +89,8 @@ const RoleModel = {
   async updatePermissions(roleName, permissions) {
     await query.run(`DELETE FROM role_permissions WHERE LOWER(role_name) = LOWER(?)`, [roleName]);
     for (const code of permissions) {
-      await query.run(
-        `INSERT INTO role_permissions (role_name, permission_code) VALUES (?, ?) ON CONFLICT DO NOTHING`,
+      await pgQuery(
+        `INSERT INTO role_permissions (role_name, permission_code) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
         [roleName, code]
       );
     }

@@ -69,8 +69,43 @@ async function optionalAuth(req, res, next) {
   next();
 }
 
+async function userHasPermission(user, ...codes) {
+  if (!user) return false;
+  const norm = String(user.role || '').toUpperCase().replace(/\s+/g, '_');
+  if (norm === 'ADMIN' || norm === 'ADMINISTRATOR' || norm.includes('ADMIN')) return true;
+  if (!codes || codes.length === 0) return true;
+  const rows = await query.all(
+    `SELECT permission_code FROM role_permissions WHERE UPPER(role_name) = UPPER(?)`,
+    [user.role]
+  );
+  const perms = new Set((rows || []).map(r => r.permission_code));
+  return codes.some(c => perms.has(c));
+}
+
+function requirePermission(...codes) {
+  return async (req, res, next) => {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ success: false, message: 'Authentication required.' });
+      }
+      const allowed = await userHasPermission(req.user, ...codes);
+      if (!allowed) {
+        return res.status(403).json({
+          success: false,
+          message: `Permission denied. Required: ${codes.join(' or ')}`
+        });
+      }
+      next();
+    } catch (err) {
+      return res.status(500).json({ success: false, message: 'Permission check failed.' });
+    }
+  };
+}
+
 module.exports = {
   authMiddleware,
   authenticate: authMiddleware,
-  optionalAuth
+  optionalAuth,
+  userHasPermission,
+  requirePermission
 };

@@ -8,7 +8,13 @@ import { showSuccessAlert, showErrorAlert, showConfirmAlert } from '../../../uti
 
 export default function UserList() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const canViewUsers = hasPermission('USER_VIEW');
+  const canCreateUser = hasPermission('USER_CREATE');
+  const canEditUser = hasPermission('USER_EDIT');
+  const canDeleteUser = hasPermission('USER_DELETE');
+  const canEditPassword = hasPermission('USER_PASSWORD_EDIT');
+  const canAssignStage = hasPermission('STAGE_ASSIGN');
   const rawRole = user?.role || '';
   const normRole = rawRole.toUpperCase().replace(/\s+/g, '_');
   const isAdmin = normRole === 'ADMIN' || normRole.includes('ADMIN') || normRole.includes('IT');
@@ -616,6 +622,14 @@ export default function UserList() {
       );
     }
 
+    if (!canAssignStage) {
+      return (
+        <span className="badge bg-light text-secondary border font-sans px-2.5 py-1">
+          {u.assigned_stage || 'Assigned'}
+        </span>
+      );
+    }
+
     return (
       <button
         onClick={() => handleOpenReassign(u)}
@@ -808,9 +822,11 @@ export default function UserList() {
             <button className="btn btn-outline-primary btn-sm fw-semibold shadow-xs" onClick={() => navigate('/users/login-history?scope=all')}>
               <i className="ti ti-history me-1"></i> View Login History
             </button>
-            <button className="btn btn-primary btn-sm fw-medium shadow-sm" onClick={() => setIsCreateOpen(true)}>
-              <i className="ti ti-user-plus me-1"></i> Create New User
-            </button>
+            {canCreateUser && (
+              <button className="btn btn-primary btn-sm fw-medium shadow-sm" onClick={() => setIsCreateOpen(true)}>
+                <i className="ti ti-user-plus me-1"></i> Create New User
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -924,30 +940,36 @@ export default function UserList() {
                         </td>
                         <td className="text-end pe-4">
                           <div className="d-flex align-items-center justify-content-end gap-1">
-                            <button
-                              onClick={() => handleOpenView(u)}
-                              className="btn btn-sm border-0 p-1.5 rounded transition-all btn-view-hover text-info"
-                              title="View Full User Details"
-                              style={{ cursor: 'pointer' }}
-                            >
-                              <i className="ti ti-eye fs-5"></i>
-                            </button>
-                            <button
-                              onClick={() => handleOpenEdit(u)}
-                              className="btn btn-sm border-0 p-1.5 rounded transition-all btn-edit-hover text-warning-emphasis"
-                              title="Edit User"
-                              style={{ cursor: 'pointer' }}
-                            >
-                              <i className="ti ti-edit fs-5"></i>
-                            </button>
-                            <button
-                              onClick={() => handleDelete(u.id, u.employee_id)}
-                              className="btn btn-sm border-0 p-1.5 rounded transition-all btn-delete-hover text-danger"
-                              title="Delete User"
-                              style={{ cursor: 'pointer' }}
-                            >
-                              <i className="ti ti-trash fs-5"></i>
-                            </button>
+                            {canViewUsers && (
+                              <button
+                                onClick={() => handleOpenView(u)}
+                                className="btn btn-sm border-0 p-1.5 rounded transition-all btn-view-hover text-info"
+                                title="View Full User Details"
+                                style={{ cursor: 'pointer' }}
+                              >
+                                <i className="ti ti-eye fs-5"></i>
+                              </button>
+                            )}
+                            {(canEditUser || canEditPassword || canAssignStage) && (
+                              <button
+                                onClick={() => handleOpenEdit(u)}
+                                className="btn btn-sm border-0 p-1.5 rounded transition-all btn-edit-hover text-warning-emphasis"
+                                title="Edit User"
+                                style={{ cursor: 'pointer' }}
+                              >
+                                <i className="ti ti-edit fs-5"></i>
+                              </button>
+                            )}
+                            {canDeleteUser && (
+                              <button
+                                onClick={() => handleDelete(u.id, u.employee_id)}
+                                className="btn btn-sm border-0 p-1.5 rounded transition-all btn-delete-hover text-danger"
+                                title="Delete User"
+                                style={{ cursor: 'pointer' }}
+                              >
+                                <i className="ti ti-trash fs-5"></i>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1221,39 +1243,41 @@ export default function UserList() {
             </select>
           </div>
 
-          <div className="mb-4">
-            <label className="form-label fw-semibold text-dark small">Reset Password (Leave blank to keep unchanged)</label>
-            <div className="input-group">
-              <input
-                className="form-control border-end-0"
-                type={showEditPassword ? "text" : "password"}
-                placeholder="New password..."
-                maxLength={12}
-                value={editPassword}
-                onFocus={() => setEditPasswordTouched(true)}
-                onChange={(e) => {
-                  setEditPassword(e.target.value.slice(0, 12));
-                  setEditPasswordTouched(true);
-                }}
-              />
-              <button
-                type="button"
-                className="input-group-text bg-light border-start-0 text-muted"
-                onClick={() => setShowEditPassword(!showEditPassword)}
-                title={showEditPassword ? "Hide password" : "Show password"}
-                style={{ cursor: 'pointer' }}
-              >
-                <i className={`ti ${showEditPassword ? 'ti-eye-off' : 'ti-eye'}`}></i>
-              </button>
-            </div>
-            {editUser && editPassword && editPassword === (editUser.raw_password || editUser.password) && (
-              <div className="text-danger small mt-1.5 fw-semibold d-flex align-items-center">
-                <i className="ti ti-alert-triangle me-1 fs-6"></i>
-                New password cannot be the same as the old password.
+          {canEditPassword && (
+            <div className="mb-4">
+              <label className="form-label fw-semibold text-dark small">Reset Password (Leave blank to keep unchanged)</label>
+              <div className="input-group">
+                <input
+                  className="form-control border-end-0"
+                  type={showEditPassword ? "text" : "password"}
+                  placeholder="New password..."
+                  maxLength={12}
+                  value={editPassword}
+                  onFocus={() => setEditPasswordTouched(true)}
+                  onChange={(e) => {
+                    setEditPassword(e.target.value.slice(0, 12));
+                    setEditPasswordTouched(true);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="input-group-text bg-light border-start-0 text-muted"
+                  onClick={() => setShowEditPassword(!showEditPassword)}
+                  title={showEditPassword ? "Hide password" : "Show password"}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <i className={`ti ${showEditPassword ? 'ti-eye-off' : 'ti-eye'}`}></i>
+                </button>
               </div>
-            )}
-            <PasswordRequirements password={editPassword} isTouched={editPasswordTouched || editPassword.length > 0} />
-          </div>
+              {editUser && editPassword && editPassword === (editUser.raw_password || editUser.password) && (
+                <div className="text-danger small mt-1.5 fw-semibold d-flex align-items-center">
+                  <i className="ti ti-alert-triangle me-1 fs-6"></i>
+                  New password cannot be the same as the old password.
+                </div>
+              )}
+              <PasswordRequirements password={editPassword} isTouched={editPasswordTouched || editPassword.length > 0} />
+            </div>
+          )}
 
           <div className="d-flex justify-content-end gap-2">
             <button className="btn btn-light" type="button" onClick={() => setIsEditOpen(false)}>Cancel</button>
@@ -1443,17 +1467,19 @@ export default function UserList() {
                   <i className="ti ti-building-factory-2 fs-5 me-2 text-primary"></i>
                   <h6 className="mb-0 fw-bold text-dark">Assigned Production Stages</h6>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-primary py-0 px-2"
-                  style={{ fontSize: '0.75rem' }}
-                  onClick={() => {
-                    setIsViewOpen(false);
-                    handleOpenReassign(viewUser);
-                  }}
-                >
-                  <i className="ti ti-refresh me-1"></i>Re-assign Stages
-                </button>
+                {canAssignStage && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-primary py-0 px-2"
+                    style={{ fontSize: '0.75rem' }}
+                    onClick={() => {
+                      setIsViewOpen(false);
+                      handleOpenReassign(viewUser);
+                    }}
+                  >
+                    <i className="ti ti-refresh me-1"></i>Re-assign Stages
+                  </button>
+                )}
               </div>
               <div className="card-body p-3">
                 {(!viewUser.assigned_stage && (!viewUser.stageDetailsList || viewUser.stageDetailsList.length === 0)) ? (

@@ -180,6 +180,15 @@ export const stage09Service = {
   }
 };
 
+export const permissionService = {
+  getPermissions: () => request('/admin/permissions'),
+  updateRolePermissions: (idOrName, permissions, updatedBy) =>
+    request(`/roles/${encodeURIComponent(idOrName)}/permissions`, {
+      method: 'PUT',
+      body: JSON.stringify({ permissions, updated_by: updatedBy })
+    })
+};
+
 
 
 

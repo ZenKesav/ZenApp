@@ -31,27 +31,25 @@ const AuthService = {
 
   async getPermissionsForRole(roleName) {
     const defaultAdminPerms = [
-      'DASHBOARD_VIEW', 'USER_VIEW', 'USER_CREATE', 'USER_EDIT', 'ROLE_MANAGE',
-      'METER_VIEW', 'TRACEABILITY_VIEW', 'STAGE_VIEW', 'STAGE_ASSIGN', 'STAGE_EXECUTE',
+      'DASHBOARD_VIEW', 'USER_VIEW', 'USER_CREATE', 'USER_EDIT', 'USER_DELETE', 'USER_PASSWORD_EDIT',
+      'ROLE_MANAGE', 'METER_VIEW', 'TRACEABILITY_VIEW',
+      'STAGE_VIEW', 'STAGE_CREATE', 'STAGE_EDIT', 'STAGE_DELETE', 'STAGE_ASSIGN', 'STAGE_EXECUTE',
       'TEST_RESULT_CREATE', 'QC_VIEW', 'QC_INSPECT', 'QC_APPROVE', 'QC_REPORT_VIEW',
       'REPORT_VIEW', 'SYSTEM_SETTINGS'
     ];
 
-    if (!roleName) return defaultAdminPerms;
-    const norm = roleName.toUpperCase();
-    if (norm === 'ADMIN' || norm === 'ADMINISTRATOR') return defaultAdminPerms;
+    if (!roleName) return [];
+    const norm = String(roleName).toUpperCase().replace(/\s+/g, '_');
+    if (norm === 'ADMIN' || norm === 'ADMINISTRATOR' || norm.includes('ADMIN')) return defaultAdminPerms;
 
     try {
       const rows = await query.all(
         `SELECT permission_code FROM role_permissions WHERE UPPER(role_name) = UPPER(?)`,
         [roleName]
       );
-      if (rows && rows.length > 0) {
-        return rows.map(r => r.permission_code);
-      }
-      return defaultAdminPerms;
+      return Array.isArray(rows) ? rows.map(r => r.permission_code) : [];
     } catch (err) {
-      return defaultAdminPerms;
+      return [];
     }
   },
 
