@@ -195,18 +195,31 @@ export default function UserList() {
     });
   };
 
+  const isRestrictedRoleForSupervisor = (roleName) => {
+    const norm = String(roleName || '').toUpperCase().replace(/\s+/g, '_');
+    return norm === 'ADMIN' || norm === 'ADMINISTRATOR' || norm.includes('ADMIN') || norm === 'SUPERVISOR' || norm.includes('SUPERVISOR');
+  };
+
+  const selectableRoles = useMemo(() => {
+    if (isAdmin) return activeRoles;
+    return activeRoles.filter(r => !isRestrictedRoleForSupervisor(r.role_name || r.name));
+  }, [activeRoles, isAdmin]);
+
   const fetchActiveRoles = () => {
     roleService.getRoles({ status: 'ACTIVE' }).then(res => {
       const fetched = Array.isArray(res) ? res : (res?.roles || res?.data || []);
       const activeOnly = fetched.filter(r => r.status === true || r.status === 'ACTIVE' || r.status === 'true' || r.status === 1);
       setActiveRoles(activeOnly);
-      if (activeOnly.length > 0) {
+      const allowedList = isAdmin
+        ? activeOnly
+        : activeOnly.filter(r => !isRestrictedRoleForSupervisor(r.role_name || r.name));
+      if (allowedList.length > 0) {
         setRole(prev => {
           if (prev) {
-            const matched = activeOnly.find(r => (r.role_name || r.name || '').toLowerCase() === prev.toLowerCase());
+            const matched = allowedList.find(r => (r.role_name || r.name || '').toLowerCase() === prev.toLowerCase());
             if (matched) return matched.role_name || matched.name;
           }
-          return activeOnly[0].role_name || activeOnly[0].name;
+          return allowedList[0].role_name || allowedList[0].name;
         });
       }
     }).catch(err => {
@@ -950,7 +963,7 @@ export default function UserList() {
                                 <i className="ti ti-eye fs-5"></i>
                               </button>
                             )}
-                            {(canEditUser || canEditPassword || canAssignStage) && (
+                            {(canEditUser || canEditPassword || canAssignStage) && (isAdmin || !isRestrictedRoleForSupervisor(u.role)) && (
                               <button
                                 onClick={() => handleOpenEdit(u)}
                                 className="btn btn-sm border-0 p-1.5 rounded transition-all btn-edit-hover text-warning-emphasis"
@@ -960,7 +973,7 @@ export default function UserList() {
                                 <i className="ti ti-edit fs-5"></i>
                               </button>
                             )}
-                            {canDeleteUser && (
+                            {canDeleteUser && (isAdmin || !isRestrictedRoleForSupervisor(u.role)) && (
                               <button
                                 onClick={() => handleDelete(u.id, u.employee_id)}
                                 className="btn btn-sm border-0 p-1.5 rounded transition-all btn-delete-hover text-danger"
@@ -1098,8 +1111,8 @@ export default function UserList() {
               className="form-select"
               required
             >
-              {activeRoles.length > 0 ? (
-                activeRoles.map((r, idx) => {
+              {selectableRoles.length > 0 ? (
+                selectableRoles.map((r, idx) => {
                   const rName = r.role_name || r.name;
                   return (
                     <option key={r.id || rName || idx} value={rName}>
@@ -1109,8 +1122,8 @@ export default function UserList() {
                 })
               ) : (
                 <>
-                  <option value="Admin">1. Admin - Full System Administrator</option>
-                  <option value="Supervisor">2. Supervisor - All Stages</option>
+                  {isAdmin && <option value="Admin">1. Admin - Full System Administrator</option>}
+                  {isAdmin && <option value="Supervisor">2. Supervisor - All Stages</option>}
                   <option value="Operator">3. Operator - Stage wise operator</option>
                   <option value="QC Tester">4. QC Tester - All Stages</option>
                   <option value="Report Viewer">5. Report Viewer - All Stages</option>
@@ -1207,8 +1220,8 @@ export default function UserList() {
               className="form-select"
               required
             >
-              {activeRoles.length > 0 ? (
-                activeRoles.map((r, idx) => {
+              {selectableRoles.length > 0 ? (
+                selectableRoles.map((r, idx) => {
                   const rName = r.role_name || r.name;
                   return (
                     <option key={r.id || rName || idx} value={rName}>
@@ -1218,8 +1231,8 @@ export default function UserList() {
                 })
               ) : (
                 <>
-                  <option value="Admin">1. Admin - Full System Administrator</option>
-                  <option value="Supervisor">2. Supervisor - All Stages</option>
+                  {isAdmin && <option value="Admin">1. Admin - Full System Administrator</option>}
+                  {isAdmin && <option value="Supervisor">2. Supervisor - All Stages</option>}
                   <option value="Operator">3. Operator - Stage wise operator</option>
                   <option value="QC Tester">4. QC Tester - All Stages</option>
                   <option value="Report Viewer">5. Report Viewer - All Stages</option>

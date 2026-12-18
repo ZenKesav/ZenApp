@@ -77,6 +77,29 @@ const QcController = {
     } catch (err) {
       next(err);
     }
+  },
+
+  async deleteTest(req, res, next) {
+    try {
+      await QcService.deleteQcTest(req.params.id);
+      return res.status(200).json({ success: true, message: 'QC test record deleted successfully.' });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateQcStatus(req, res, next) {
+    try {
+      const { status, reason } = req.body || {};
+      const normStatus = String(status || '').toUpperCase().trim();
+      if (!['HOLD', 'REJECTED', 'PASS'].includes(normStatus)) {
+        return res.status(400).json({ success: false, message: 'Invalid status. Allowed: HOLD, REJECTED, PASS.' });
+      }
+      await QcService.updateQcTestStatus(req.params.id, normStatus, reason || null);
+      return res.status(200).json({ success: true, message: `Updated QC test status to ${normStatus}` });
+    } catch (err) {
+      next(err);
+    }
   }
 };
 

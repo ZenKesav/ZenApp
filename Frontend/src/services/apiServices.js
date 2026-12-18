@@ -126,7 +126,9 @@ export const jigService = {
   markPrinted: (data = {}) => request('/jig/mark-printed', { method: 'POST', body: JSON.stringify(data) }),
   validateQr: (data = {}) => request('/jig/validate-qr', { method: 'POST', body: JSON.stringify(data) }),
   validateQrBatch: (data = {}) => request('/jig/validate-qr-batch', { method: 'POST', body: JSON.stringify(data) }),
-  resetJigTest: (data = {}) => request('/jig/reset', { method: 'POST', body: JSON.stringify(data) })
+  resetJigTest: (data = {}) => request('/jig/reset', { method: 'POST', body: JSON.stringify(data) }),
+  updateQcStatus: (id, data) => request(`/jig/records/${encodeURIComponent(id)}/qc-status`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteRecord: (id) => request(`/jig/records/${encodeURIComponent(id)}`, { method: 'DELETE' })
 };
 
 export const supervisorTestService = {
@@ -134,7 +136,9 @@ export const supervisorTestService = {
     const query = new URLSearchParams(params).toString();
     return request(`/supervisor-test${query ? `?${query}` : ''}`);
   },
-  saveTest: (data) => request('/supervisor-test', { method: 'POST', body: JSON.stringify(data) })
+  saveTest: (data) => request('/supervisor-test', { method: 'POST', body: JSON.stringify(data) }),
+  updateQcStatus: (id, data) => request(`/supervisor-test/${encodeURIComponent(id)}/qc-status`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteTest: (id) => request(`/supervisor-test/${encodeURIComponent(id)}`, { method: 'DELETE' })
 };
 
 export const qcTestService = {
@@ -142,7 +146,9 @@ export const qcTestService = {
     const query = new URLSearchParams(params).toString();
     return request(`/qc-test${query ? `?${query}` : ''}`);
   },
-  saveTest: (data) => request('/qc-test', { method: 'POST', body: JSON.stringify(data) })
+  saveTest: (data) => request('/qc-test', { method: 'POST', body: JSON.stringify(data) }),
+  updateQcStatus: (id, data) => request(`/qc-test/${encodeURIComponent(id)}/qc-status`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteTest: (id) => request(`/qc-test/${encodeURIComponent(id)}`, { method: 'DELETE' })
 };
 
 export const stage09Service = {
@@ -165,6 +171,8 @@ export const stage09Service = {
   readMeter: (data = {}) => request('/stages/stage09/read-meter', { method: 'POST', body: JSON.stringify(data) }),
   saveMeter: (data = {}) => request('/stages/stage09/save-meter', { method: 'POST', body: JSON.stringify(data) }),
   updateMeter: (id, data = {}) => request(`/stages/stage09/record/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
+  updateQcStatus: (id, data) => request(`/stages/stage09/record/${encodeURIComponent(id)}/qc-status`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteRecord: (id) => request(`/stages/stage09/record/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   printMeter: (data = {}) => request('/stages/stage09/print-meter', { method: 'POST', body: JSON.stringify(data) }),
   getRecordById: (id) => request(`/stages/stage09/record/${encodeURIComponent(id)}`),
   getAllRecords: (params = {}) => {

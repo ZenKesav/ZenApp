@@ -32,6 +32,15 @@ const QcService = {
 
   async saveQcTest(payload) {
     return await QcInspectionModel.saveQcTest(payload);
+  },
+
+
+  async deleteQcTest(id) {
+    return await QcInspectionModel.deleteQcTest(id);
+  },
+
+  async updateQcTestStatus(id, status, reason) {
+    return await QcInspectionModel.updateQcTestStatus(id, status, reason);
   }
 
 };

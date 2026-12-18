@@ -194,6 +194,16 @@ const SupervisorService = {
         try { client.release(); } catch (e) { }
       }
     }
+  },
+
+  async deleteSupervisorTest(id) {
+    await query.run(`DELETE FROM supervisor_tests WHERE id = ?`, [id]);
+    return true;
+  },
+
+  async updateSupervisorTestStatus(id, status, reason) {
+    await query.run(`UPDATE supervisor_tests SET status = ?, remarks = ? WHERE id = ?`, [status, reason || null, id]);
+    return true;
   }
 
 };

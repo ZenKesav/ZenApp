@@ -431,6 +431,10 @@ const Stage04Model = {
                 qr_validation_status,
                 qr_validated_at,
                 failure_reason,
+                qc_status,
+                qc_reason,
+                qc_by,
+                qc_at,
                 4 as stage_id,
                 operator_id,
                 created_at
@@ -440,9 +444,16 @@ const Stage04Model = {
             `, [cyc.cycle_id]);
 
             const cards = cardsRes.rows || [];
+            const hasHold = cards.some(cd => String(cd.qc_status || cd.status || '').toUpperCase() === 'HOLD');
+            const hasRejected = cards.some(cd => ['REJECTED', 'REJECT'].includes(String(cd.qc_status || cd.status || '').toUpperCase()));
+            const firstReasonCard = cards.find(cd => cd.qc_reason || cd.failure_reason);
+            const computedStatus = hasRejected ? 'REJECTED' : hasHold ? 'HOLD' : (cards.some(cd => cd.status === 'PASS') ? 'PASS' : (cards[0]?.status || 'PASS'));
             groupedCycles.push({
               ...cyc,
               stage_name: 'Stage 04: NIC Card Inside Print',
+              status: computedStatus,
+              qc_reason: firstReasonCard?.qc_reason || firstReasonCard?.failure_reason || null,
+              qc_by: firstReasonCard?.qc_by || null,
               passed_count: cards.filter(cd => cd.status === 'PASS').length || cyc.passed_channels,
               connected_count: cards.length || cyc.connected_count,
               failed_count: cards.filter(cd => cd.status === 'FAIL').length || cyc.failed_channels,

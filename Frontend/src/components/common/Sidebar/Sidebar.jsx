@@ -118,32 +118,36 @@ const Sidebar = () => {
         <li className="sidebar-section-header">
           <span className="nav-text">Main Menu</span>
         </li>
-        <li>
-          <NavLink
-            to="/dashboard"
-            className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-            onClick={handleLinkClick}
-            title="Dashboard"
-          >
-            <i className="ti ti-home"></i>
-            <span className="nav-text">Dashboard</span>
-          </NavLink>
-        </li>
+        {(isAdmin || hasPermission('DASHBOARD_VIEW')) && (
+          <li>
+            <NavLink
+              to="/dashboard"
+              className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+              onClick={handleLinkClick}
+              title="Dashboard"
+            >
+              <i className="ti ti-home"></i>
+              <span className="nav-text">Dashboard</span>
+            </NavLink>
+          </li>
+        )}
 
         {/* MAIN PRODUCTION & DYNAMIC STAGE MODULE NAVIGATION */}
-        <li>
-          <NavLink
-            to={isOperator && selectedMode && selectedMode !== 'all' ? `/stage-production?stage=${selectedMode}` : "/stage-production"}
-            className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-            onClick={handleLinkClick}
-            title={isAdmin ? "All Stage Production" : "Stage Production"}
-          >
-            <i className="ti ti-box-seam"></i>
-            <span className="nav-text">{isAdmin ? "All Stage Production" : "Stage Production"}</span>
-          </NavLink>
-        </li>
+        {(isAdmin || hasPermission('PRODUCTION_VIEW')) && (
+          <li>
+            <NavLink
+              to={isOperator && selectedMode && selectedMode !== 'all' ? `/stage-production?stage=${selectedMode}` : "/stage-production"}
+              className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+              onClick={handleLinkClick}
+              title={isAdmin ? "All Stage Production" : "Stage Production"}
+            >
+              <i className="ti ti-box-seam"></i>
+              <span className="nav-text">{isAdmin ? "All Stage Production" : "Stage Production"}</span>
+            </NavLink>
+          </li>
+        )}
 
-        {(isAdmin || isSupervisor) && !isOperator && !isReportViewer && !isQC && (
+        {(isAdmin || hasPermission('SUPERVISOR_TEST_VIEW')) && (
           <li>
             <NavLink
               to="/supervisor-test"
@@ -157,7 +161,7 @@ const Sidebar = () => {
           </li>
         )}
 
-        {(isAdmin || isQC) && !isOperator && !isReportViewer && !isSupervisor && (
+        {(isAdmin || hasPermission('QC_TEST_VIEW')) && (
           <li>
             <NavLink
               to="/qc-test"
@@ -292,7 +296,7 @@ const Sidebar = () => {
           </>
         )}
 
-        {(isAdmin || hasPermission('ROLE_MANAGE') || hasPermission('SYSTEM_SETTINGS') || (!isSupervisor && (hasPermission('USER_VIEW') || hasPermission('STAGE_VIEW')))) && (
+        {(isAdmin || hasPermission('ROLE_MANAGE') || hasPermission('SYSTEM_SETTINGS') || hasPermission('SHIFT_VIEW') || (!isSupervisor && (hasPermission('USER_VIEW') || hasPermission('STAGE_VIEW')))) && (
           <>
             <li className="sidebar-section-header">
               <span className="nav-text">System & Admin</span>
@@ -325,7 +329,7 @@ const Sidebar = () => {
                 </NavLink>
               </li>
             )}
-            {(isAdmin || hasPermission('ROLE_MANAGE') || hasPermission('SYSTEM_SETTINGS')) && (
+            {(isAdmin || hasPermission('SHIFT_VIEW')) && (
               <li>
                 <NavLink
                   to="/shifts"

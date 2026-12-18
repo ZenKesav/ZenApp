@@ -4,16 +4,25 @@ import StatusBadge from '../../../components/common/StatusBadge/StatusBadge';
 import { Button, Input, Modal, SkeletonTable, Pagination, TableFilterBar, TableFilterSelect, TableStatusSelect } from '../../../components/CommonComponents';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../app/store';
+import { showSuccessAlert, showErrorAlert, showConfirmAlert } from '../../../utils/swal';
 import { wsClient } from '../../../services/common/websocketService';
 import { ALL_STAGE_MODULES, getUserAssignedStages, isFullAccessUser, isSupervisorUser, stripStagePrefix, formatStageDisplay, getSavedStageForUser, saveStageForUser } from '../../../utils/stageUtils';
+import QcVerdictModal from '../../../components/qc/modals/QcVerdictModal';
 
 export default function ProductionOverview() {
-  const { user, selectedStageId, setSelectedStageId } = useAuth();
+  const { user, selectedStageId, setSelectedStageId, hasPermission } = useAuth();
+  const canDeleteProduction = hasPermission('PRODUCTION_DELETE');
+  const canHoldProduction = hasPermission('PRODUCTION_HOLD');
+  const canRejectProduction = hasPermission('PRODUCTION_REJECT');
+  const canVerdictProduction = canHoldProduction || canRejectProduction;
+  const [verdictTarget, setVerdictTarget] = useState(null);
+  const [verdictSubmitting, setVerdictSubmitting] = useState(false);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlStage = searchParams.get('stage') || '';
 
   const normRole = (user?.role || '').toUpperCase().replace(/\s+/g, '_');
+  const isQcOrAdmin = normRole.includes('ADMIN') || normRole.includes('IT') || normRole.includes('QC') || normRole.includes('QUALITY');
   const isOperator =
     normRole === 'OPERATOR' ||
     (normRole.includes('OPERATOR') && !normRole.includes('SUPERVISOR') && !normRole.includes('ADMIN')) ||
@@ -79,29 +88,6 @@ export default function ProductionOverview() {
     }).catch(e => console.error('Error fetching stages for overview:', e));
   }, []);
 
-  // Keep stage filter in sync with URL parameter, selected stage, or assigned stages
-  useEffect(() => {
-    if (isOperator) {
-      const activeStg = urlStage || getOperatorSelectedStage();
-      setStageFilter(activeStg);
-      if (setSelectedStageId && activeStg) {
-        setSelectedStageId(activeStg);
-        saveStageForUser(user, activeStg);
-      }
-      if (!urlStage && activeStg) {
-        setSearchParams({ stage: activeStg }, { replace: true });
-      }
-      return;
-    }
-    if (urlStage) {
-      setStageFilter(urlStage);
-    } else if (selectedStageId && selectedStageId !== 'all') {
-      setStageFilter(String(selectedStageId));
-    } else if (!isFullAccess && assignedStageNumbers.length === 1) {
-      setStageFilter(assignedStageNumbers[0]);
-    }
-  }, [urlStage, selectedStageId, isFullAccess, isOperator, assignedStageNumbers.length]);
-
   // Compute user-friendly list of stages for the dropdown
   const availableStages = React.useMemo(() => {
     let list = [];
@@ -140,6 +126,37 @@ export default function ProductionOverview() {
 
     return Array.from(uniqueMap.values()).sort((a, b) => a.id - b.id);
   }, [isFullAccess, assignedStages, dbStages, stageFilter]);
+
+  const stageStorageKey = `zenmeter_stage_filter_production_${user?.id || user?.employee_id || 'default'}`;
+
+  // Keep stage filter in sync with URL parameter, saved preference, or 1st stage
+  useEffect(() => {
+    if (isOperator) {
+      const activeStg = urlStage || getOperatorSelectedStage();
+      setStageFilter(activeStg);
+      if (setSelectedStageId && activeStg) {
+        setSelectedStageId(activeStg);
+        saveStageForUser(user, activeStg);
+      }
+      if (!urlStage && activeStg) {
+        setSearchParams({ stage: activeStg }, { replace: true });
+      }
+      return;
+    }
+    const savedStage = (() => {
+      try { return localStorage.getItem(stageStorageKey) || ''; } catch (e) { return ''; }
+    })();
+    if (urlStage) {
+      setStageFilter(urlStage);
+      try { localStorage.setItem(stageStorageKey, String(urlStage)); } catch (e) { }
+    } else if (savedStage && availableStages.some(s => String(s.id) === String(savedStage))) {
+      setStageFilter(savedStage);
+    } else if (selectedStageId && selectedStageId !== 'all') {
+      setStageFilter(String(selectedStageId));
+    } else if (!stageFilter && availableStages.length > 0) {
+      setStageFilter(String(availableStages[0].id));
+    }
+  }, [urlStage, selectedStageId, isFullAccess, isOperator, availableStages.length, stageStorageKey]);
 
   // Fetch active work form / work ID assigned to operator for the current stage
   const [activeWorkForm, setActiveWorkForm] = useState(null);
@@ -411,6 +428,7 @@ export default function ProductionOverview() {
               value={stageFilter}
               onChange={(val) => {
                 setStageFilter(val);
+                try { localStorage.setItem(stageStorageKey, String(val || '')); } catch (e) { }
                 if (val) {
                   setSearchParams({ stage: val });
                 } else {
@@ -421,27 +439,11 @@ export default function ProductionOverview() {
               iconColorClass="text-primary"
               title="Select Production Stage"
             >
-              {isFullAccess ? (
-                <>
-                  <option value="">All Factory Stages</option>
-                  {availableStages.map(stg => (
-                    <option key={stg.id} value={String(stg.id)}>
-                      Stage {stg.id}: {stg.name}
-                    </option>
-                  ))}
-                </>
-              ) : (
-                <>
-                  {availableStages.length > 1 && (
-                    <option value="">All Assigned Stages</option>
-                  )}
-                  {availableStages.map(stg => (
-                    <option key={stg.id} value={String(stg.id)}>
-                      Stage {stg.id}: {stg.name}
-                    </option>
-                  ))}
-                </>
-              )}
+              {availableStages.map(stg => (
+                <option key={stg.id} value={String(stg.id)}>
+                  Stage {stg.id}: {stg.name}
+                </option>
+              ))}
             </TableFilterSelect>
           ) : null
         }
@@ -532,12 +534,14 @@ export default function ProductionOverview() {
                             {r.nic_sr_no || '-'}
                           </td>
                           <td>
-                            {r.print ? (
-                              <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-0.5 fw-bold text-lowercase">
+                            {r.print && String(r.print).toLowerCase() === 'printed' ? (
+                              <span className="badge bg-success-subtle text-success border border-success-subtle px-2 py-0.5 fw-bold text-lowercase">
                                 {r.print}
                               </span>
                             ) : (
-                              <span className="text-muted">-</span>
+                              <span className="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-0.5 fw-bold">
+                                No Print
+                              </span>
                             )}
                           </td>
                           <td>
@@ -549,19 +553,68 @@ export default function ProductionOverview() {
                             </div>
                           </td>
                           <td>
-                            <span className="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 fw-bold">
-                              <i className="ti ti-circle-check me-1"></i>
-                              {r.status || 'PASS'}
-                            </span>
+                            {(() => {
+                              const st = String(r.status || 'PASS').toUpperCase();
+                              const isHold = st === 'HOLD';
+                              const isRej = st === 'REJECTED' || st === 'REJECT' || st === 'FAIL';
+                              return (
+                                <>
+                                  <span className={`badge ${isRej ? 'bg-danger-subtle text-danger border border-danger-subtle' : isHold ? 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' : 'bg-success-subtle text-success border border-success-subtle'} px-2.5 py-1 fw-bold`}>
+                                    <i className={`ti ${isRej ? 'ti-alert-circle' : isHold ? 'ti-clock-pause' : 'ti-circle-check'} me-1`}></i>
+                                    {st}
+                                  </span>
+                                  {r.qc_reason && (
+                                    <small className="d-block text-muted mt-0.5 text-truncate" style={{ maxWidth: '170px', fontSize: '11px' }} title={r.qc_reason}>
+                                      {r.qc_reason}
+                                    </small>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </td>
                           <td className="text-end pe-4">
-                            <button
-                              className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 fw-semibold px-3"
-                              onClick={() => handleOpenDetailsPage(r)}
-                            >
-                              <i className="ti ti-eye fs-6"></i>
-                              View
-                            </button>
+                            <div className="d-inline-flex align-items-center gap-1">
+                              {canVerdictProduction && (
+                                <button
+                                  className="btn btn-sm btn-outline-warning d-inline-flex align-items-center gap-1 fw-semibold px-2"
+                                  title={canHoldProduction && canRejectProduction ? 'Hold / Reject' : canHoldProduction ? 'Hold' : 'Reject'}
+                                  onClick={() => setVerdictTarget(r)}
+                                >
+                                  <i className="ti ti-alert-triangle fs-6"></i>
+                                  <span>{canHoldProduction && canRejectProduction ? 'Hold / Reject' : canHoldProduction ? 'Hold' : 'Reject'}</span>
+                                </button>
+                              )}
+                              <button
+                                className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 fw-semibold px-3"
+                                onClick={() => handleOpenDetailsPage(r)}
+                              >
+                                <i className="ti ti-eye fs-6"></i>
+                                View
+                              </button>
+                              {canDeleteProduction && (
+                                <button
+                                  className="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1 fw-semibold px-2"
+                                  title="Delete Record"
+                                  onClick={async () => {
+                                    const ok = await showConfirmAlert({ title: 'Delete Production Record?', text: 'This action cannot be undone.', icon: 'warning', confirmButtonText: 'Delete' });
+                                    if (!ok) return;
+                                    try {
+                                      if (r._recordType === 'stage09' || Number(r.stage_id) === 9 || Number(r.stage_id) === 7) {
+                                        await stage09Service.deleteRecord(r.id);
+                                      } else {
+                                        await jigService.deleteRecord(r.cycle_id || r.cycle_uuid || r.id);
+                                      }
+                                      showSuccessAlert('Deleted', 'Production record deleted.');
+                                      fetchJigRecords();
+                                    } catch (err) {
+                                      showErrorAlert('Delete Failed', err.message || 'Failed to delete record.');
+                                    }
+                                  }}
+                                >
+                                  <i className="ti ti-trash fs-6"></i>
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -614,22 +667,77 @@ export default function ProductionOverview() {
                           </div>
                         </td>
                         <td>
-                          <span className="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 fw-bold">
-                            <i className="ti ti-circle-check me-1"></i>
-                            {r.status || 'PASS'}
-                          </span>
+                          {(() => {
+                            const st = String(r.status || 'PASS').toUpperCase();
+                            const isHold = st === 'HOLD';
+                            const isRej = st === 'REJECTED' || st === 'REJECT' || st === 'FAIL';
+                            return (
+                              <>
+                                <span className={`badge ${isRej ? 'bg-danger-subtle text-danger border border-danger-subtle' : isHold ? 'bg-warning-subtle text-warning-emphasis border border-warning-subtle' : 'bg-success-subtle text-success border border-success-subtle'} px-2.5 py-1 fw-bold`}>
+                                  <i className={`ti ${isRej ? 'ti-alert-circle' : isHold ? 'ti-clock-pause' : 'ti-circle-check'} me-1`}></i>
+                                  {st}
+                                </span>
+                                {r.qc_reason && (
+                                  <small className="d-block text-muted mt-0.5 text-truncate" style={{ maxWidth: '170px', fontSize: '11px' }} title={r.qc_reason}>
+                                    {r.qc_reason}
+                                  </small>
+                                )}
+                              </>
+                            );
+                          })()}
                         </td>
                         <td className="small text-muted font-mono">
                           {formatDate(r.created_at)}
                         </td>
                         <td className="text-end pe-4">
-                          <button
-                            className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 fw-semibold px-3"
-                            onClick={() => handleOpenDetailsPage(r)}
-                          >
-                            <i className="ti ti-eye fs-6"></i>
-                            View
-                          </button>
+                          <div className="d-inline-flex align-items-center gap-1">
+                            {canVerdictProduction && (
+                              <button
+                                className="btn btn-sm btn-outline-warning d-inline-flex align-items-center gap-1 fw-semibold px-2"
+                                title={isStage09Rec ? (canHoldProduction && canRejectProduction ? 'Hold / Reject' : canHoldProduction ? 'Hold' : 'Reject') : 'Select Channel to Hold / Reject'}
+                                onClick={() => {
+                                  if (isStage09Rec) {
+                                    setVerdictTarget(r);
+                                  } else {
+                                    handleOpenDetailsPage(r);
+                                  }
+                                }}
+                              >
+                                <i className="ti ti-alert-triangle fs-6"></i>
+                                <span>{canHoldProduction && canRejectProduction ? 'Hold / Reject' : canHoldProduction ? 'Hold' : 'Reject'}</span>
+                              </button>
+                            )}
+                            <button
+                              className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 fw-semibold px-3"
+                              onClick={() => handleOpenDetailsPage(r)}
+                            >
+                              <i className="ti ti-eye fs-6"></i>
+                              View
+                            </button>
+                            {canDeleteProduction && (
+                              <button
+                                className="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1 fw-semibold px-2"
+                                title="Delete Record"
+                                onClick={async () => {
+                                  const ok = await showConfirmAlert({ title: 'Delete Production Record?', text: 'This action cannot be undone.', icon: 'warning', confirmButtonText: 'Delete' });
+                                  if (!ok) return;
+                                  try {
+                                    if (isStage09Rec) {
+                                      await stage09Service.deleteRecord(r.id);
+                                    } else {
+                                      await jigService.deleteRecord(r.cycle_id || r.cycle_uuid || r.id);
+                                    }
+                                    showSuccessAlert('Deleted', 'Production record deleted.');
+                                    fetchJigRecords();
+                                  } catch (err) {
+                                    showErrorAlert('Delete Failed', err.message || 'Failed to delete record.');
+                                  }
+                                }}
+                              >
+                                <i className="ti ti-trash fs-6"></i>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -817,6 +925,41 @@ export default function ProductionOverview() {
           </div>
         </form>
       </Modal>
+      <QcVerdictModal
+        isOpen={Boolean(verdictTarget)}
+        onClose={() => setVerdictTarget(null)}
+        title="QC Verdict (Hold / Reject)"
+        subtitle={
+          verdictTarget
+            ? (verdictTarget.meter_serial_no
+                ? `Meter: ${verdictTarget.meter_serial_no} | IMEI: ${verdictTarget.imei_no || '-'} | NIC: ${verdictTarget.nic_sr_no || '-'}`
+                : `Cycle / Work ID: ${verdictTarget.cycle_uuid || verdictTarget.work_id || verdictTarget.id}`)
+            : ''
+        }
+        initialStatus={verdictTarget?.status || 'HOLD'}
+        initialReason={verdictTarget?.qc_reason || ''}
+        allowHold={canHoldProduction}
+        allowReject={canRejectProduction}
+        submitting={verdictSubmitting}
+        onSubmit={async ({ status, reason }) => {
+          if (!verdictTarget) return;
+          setVerdictSubmitting(true);
+          try {
+            if (verdictTarget._recordType === 'stage09' || Number(verdictTarget.stage_id) === 9 || Number(verdictTarget.stage_id) === 7) {
+              await stage09Service.updateQcStatus(verdictTarget.id, { status, reason });
+            } else {
+              await jigService.updateQcStatus(verdictTarget.cycle_id || verdictTarget.cycle_uuid || verdictTarget.id, { status, reason });
+            }
+            showSuccessAlert('QC Status Updated', `Record marked as ${status}.`);
+            setVerdictTarget(null);
+            fetchJigRecords();
+          } catch (err) {
+            showErrorAlert('Update Failed', err.message || 'Failed to update QC status.');
+          } finally {
+            setVerdictSubmitting(false);
+          }
+        }}
+      />
     </>
   );
 }

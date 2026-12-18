@@ -1,6 +1,16 @@
 const AdminService = require('../services/admin.service');
 const { userHasPermission } = require('../../../core/middlewares/auth.middleware');
 
+function isAdminUser(u) {
+  const norm = String(u?.role || '').toUpperCase().replace(/\s+/g, '_');
+  return norm === 'ADMIN' || norm === 'ADMINISTRATOR' || norm.includes('ADMIN');
+}
+
+function isRestrictedRoleForSupervisor(roleName) {
+  const norm = String(roleName || '').toUpperCase().replace(/\s+/g, '_');
+  return norm === 'ADMIN' || norm === 'ADMINISTRATOR' || norm.includes('ADMIN') || norm === 'SUPERVISOR' || norm.includes('SUPERVISOR');
+}
+
 const UserManagementController = {
   async getUsers(req, res, next) {
     try {
@@ -22,6 +32,13 @@ const UserManagementController = {
 
   async createUser(req, res, next) {
     try {
+      const targetRole = req.body?.role;
+      if (!isAdminUser(req.user) && isRestrictedRoleForSupervisor(targetRole)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Permission denied. Supervisors cannot create Admin or Supervisor accounts.'
+        });
+      }
       const newUser = await AdminService.createUser(req.body);
       return res.status(201).json({ success: true, message: 'User created successfully', user: newUser, data: newUser });
     } catch (err) {
@@ -44,6 +61,16 @@ const UserManagementController = {
         return res.status(403).json({ success: false, message: 'Permission denied. Required: STAGE_ASSIGN' });
       }
 
+      if (!isAdminUser(req.user)) {
+        const existingTarget = await AdminService.getUserById(req.params.id);
+        if (isRestrictedRoleForSupervisor(existingTarget?.role) || (body.role && isRestrictedRoleForSupervisor(body.role))) {
+          return res.status(403).json({
+            success: false,
+            message: 'Permission denied. Supervisors cannot edit or assign Admin or Supervisor roles.'
+          });
+        }
+      }
+
       const updatedUser = await AdminService.updateUser(req.params.id, body);
       return res.status(200).json({ success: true, message: 'User updated successfully', user: updatedUser, data: updatedUser });
     } catch (err) {
@@ -56,11 +83,17 @@ const UserManagementController = {
       if (!req.user || !req.user.id) {
         return res.status(401).json({ success: false, message: 'Authentication required' });
       }
-      const { name, user_name, avatar } = req.body || {};
+      const { name, user_name, avatar, password } = req.body || {};
       const updatePayload = {};
       if (name !== undefined) updatePayload.name = name;
       if (user_name !== undefined) updatePayload.user_name = user_name;
       if (avatar !== undefined) updatePayload.avatar = avatar;
+      if (password !== undefined && String(password).trim() !== '') {
+        if (!(await userHasPermission(req.user, 'PROFILE_PASSWORD_EDIT'))) {
+          return res.status(403).json({ success: false, message: 'Permission denied. Required: PROFILE_PASSWORD_EDIT' });
+        }
+        updatePayload.password = String(password);
+      }
 
       const updatedUser = await AdminService.updateUser(req.user.id, updatePayload);
       return res.status(200).json({

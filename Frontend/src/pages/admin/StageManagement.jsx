@@ -18,6 +18,10 @@ export default function StageManagement() {
   const canEditStage = hasPermission('STAGE_EDIT');
   const canDeleteStage = hasPermission('STAGE_DELETE');
   const canAssignStage = hasPermission('STAGE_ASSIGN');
+  const canCreateWorkId = hasPermission('WORK_ID_CREATE');
+  const canEditWorkId = hasPermission('WORK_ID_EDIT');
+  const canAssignWorkId = hasPermission('WORK_ID_ASSIGN') || canAssignStage;
+  const canDeleteWorkId = hasPermission('WORK_ID_DELETE');
   const rawRole = (user?.role || '').toUpperCase().replace(/\s+/g, '_');
   const isSupervisor = rawRole === 'SUPERVISOR' || rawRole.includes('SUPERVISOR');
   const isAdmin = rawRole === 'ADMIN' || rawRole.includes('ADMIN') || rawRole.includes('IT');
@@ -1091,7 +1095,7 @@ export default function StageManagement() {
                       <span>Meter Body Laser Preview</span>
                     </button>
                   )}
-                  {canCreateStage && (
+                  {canCreateWorkId && (
                     <button
                       type="button"
                       className="btn btn-sm btn-primary fw-semibold d-inline-flex align-items-center gap-1.5 shadow-xs px-3 py-1.5"
@@ -1114,7 +1118,7 @@ export default function StageManagement() {
                     <p className="small text-secondary mb-3">
                       Create multiple work forms for Stage #{viewingStage.stage_number}. Once created, {userRoleLabel} can assign Work IDs to operators.
                     </p>
-                    {canCreateStage && (
+                    {canCreateWorkId && (
                       <button
                         type="button"
                         className="btn btn-sm btn-outline-primary fw-semibold"
@@ -1218,7 +1222,7 @@ export default function StageManagement() {
                             </td>
                             <td className="text-end pe-3">
                               <div className="d-flex align-items-center justify-content-end gap-1">
-                                {canAssignStage && (form.assigned_operator_id ? (
+                                {canAssignWorkId && (form.assigned_operator_id ? (
                                   <button
                                     type="button"
                                     className="btn btn-sm btn-outline-warning d-inline-flex align-items-center gap-1 px-2.5 py-1 font-sans fw-semibold"
@@ -1250,7 +1254,7 @@ export default function StageManagement() {
                                     <span>Preview</span>
                                   </button>
                                 )}
-                                {canDeleteStage && (
+                                {canDeleteWorkId && (
                                   <button
                                     type="button"
                                     className="btn btn-sm btn-action-delete border-0 text-danger ms-1"

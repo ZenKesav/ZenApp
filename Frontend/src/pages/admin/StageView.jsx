@@ -128,7 +128,11 @@ function Stage08FieldToggles({ statuses, onChange }) {
 export default function StageView() {
   const { stageId } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const canCreateWorkId = hasPermission('WORK_ID_CREATE');
+  const canEditWorkId = hasPermission('WORK_ID_EDIT');
+  const canAssignWorkId = hasPermission('WORK_ID_ASSIGN') || hasPermission('STAGE_ASSIGN');
+  const canDeleteWorkId = hasPermission('WORK_ID_DELETE');
 
   const rawRole = (user?.role || '').toUpperCase().replace(/\s+/g, '_');
   const isSupervisor = rawRole === 'SUPERVISOR' || rawRole.includes('SUPERVISOR');
@@ -918,15 +922,17 @@ export default function StageView() {
 
       {/* Stage Work Forms & Work Orders Section */}
       <div className="card shadow-sm border-0 mb-4">
-        <div className="card-header bg-white py-2.5 px-3.5 border-bottom d-flex align-items-center justify-content-end">
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            onClick={handleOpenCreateForm}
-          >
-            Create Work Order
-          </button>
-        </div>
+        {canCreateWorkId && (
+          <div className="card-header bg-white py-2.5 px-3.5 border-bottom d-flex align-items-center justify-content-end">
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={handleOpenCreateForm}
+            >
+              Create Work Order
+            </button>
+          </div>
+        )}
 
         <div className="card-body p-0">
           {formsLoading ? (
@@ -938,13 +944,15 @@ export default function StageView() {
               <p className="small text-secondary mb-3">
                 Create multiple work forms for Stage #{stage.stage_number}. Once created, {userRoleLabel} can assign Work IDs to operators.
               </p>
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                onClick={handleOpenCreateForm}
-              >
-                Create Work Order
-              </button>
+              {canCreateWorkId && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={handleOpenCreateForm}
+                >
+                  Create Work Order
+                </button>
+              )}
             </div>
           ) : (
             <div className="table-responsive">
@@ -1065,7 +1073,7 @@ export default function StageView() {
                           </td>
                           <td className="text-end pe-3">
                             <div className="d-flex align-items-center justify-content-end gap-1">
-                              {form.assigned_operator_id ? (
+                              {canAssignWorkId && (form.assigned_operator_id ? (
                                 <button
                                   type="button"
                                   className="btn btn-sm btn-outline-warning d-inline-flex align-items-center gap-1 px-2.5 py-1 font-sans fw-semibold"
@@ -1085,7 +1093,7 @@ export default function StageView() {
                                   <i className="ti ti-user-plus"></i>
                                   <span>Assign</span>
                                 </button>
-                              )}
+                              ))}
 
                               <button
                                 type="button"
@@ -1096,14 +1104,16 @@ export default function StageView() {
                                 <i className="ti ti-eye"></i>
                               </button>
 
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-action-delete border-0 text-danger ms-1"
-                                onClick={() => handleDeleteForm(form)}
-                                title="Delete Work Form"
-                              >
-                                <i className="ti ti-trash"></i>
-                              </button>
+                              {canDeleteWorkId && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-action-delete border-0 text-danger ms-1"
+                                  onClick={() => handleDeleteForm(form)}
+                                  title="Delete Work Form"
+                                >
+                                  <i className="ti ti-trash"></i>
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>

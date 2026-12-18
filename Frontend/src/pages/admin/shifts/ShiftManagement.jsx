@@ -5,7 +5,10 @@ import { Modal, SkeletonTable, Pagination } from '../../../components/CommonComp
 import { showSuccessAlert, showErrorAlert, showConfirmAlert } from '../../../utils/swal';
 
 export default function ShiftManagement() {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const canCreateShift = hasPermission('SHIFT_CREATE');
+  const canEditShift = hasPermission('SHIFT_EDIT');
+  const canDeleteShift = hasPermission('SHIFT_DELETE');
   const currentUserEmail = user?.email || user?.employee_id || 'admin@zenmeter.com';
 
   const [shifts, setShifts] = useState([]);
@@ -130,6 +133,7 @@ export default function ShiftManagement() {
   const [shiftWeek, setShiftWeek] = useState('Wednesday');
   const [shiftDate, setShiftDate] = useState(computeShiftDate(String(currentYear), 'September', 'Wednesday'));
   const [isManualYear, setIsManualYear] = useState(false);
+  const [shiftStatus, setShiftStatus] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
 
@@ -337,7 +341,7 @@ export default function ShiftManagement() {
         year: shiftYear,
         month: shiftMonth,
         week: shiftWeek,
-        status: true, // Automatically set to true on DB side
+        status: shiftStatus,
         created_by: currentUserEmail
       });
 
@@ -347,6 +351,7 @@ export default function ShiftManagement() {
       setStartTime('08:00');
       setEndTime('17:00');
       setDuration(9);
+      setShiftStatus(true);
       loadShifts();
     } catch (err) {
       showErrorAlert('Create Shift Failed', err.message || 'Failed to create shift.');
@@ -461,9 +466,11 @@ export default function ShiftManagement() {
               <span>Shift Management</span>
             </h1>
           </div>
-          <button className="btn btn-primary btn-sm fw-semibold shadow-sm" onClick={() => setIsCreateOpen(true)}>
-            <i className="ti ti-plus me-1"></i> Create New Shift
-          </button>
+          {canCreateShift && (
+            <button className="btn btn-primary btn-sm fw-semibold shadow-sm" onClick={() => setIsCreateOpen(true)}>
+              <i className="ti ti-plus me-1"></i> Create New Shift
+            </button>
+          )}
         </div>
       </div>
 
@@ -612,20 +619,24 @@ export default function ShiftManagement() {
                             >
                               <i className="ti ti-eye fs-5"></i>
                             </button>
-                            <button
-                              onClick={() => handleOpenEdit(s)}
-                              className="btn btn-sm btn-action-edit border-0"
-                              title="Edit Shift"
-                            >
-                              <i className="ti ti-edit fs-5"></i>
-                            </button>
-                            <button
-                              onClick={() => handleDeleteShift(s)}
-                              className="btn btn-sm btn-action-delete border-0"
-                              title="Delete Shift"
-                            >
-                              <i className="ti ti-trash fs-5"></i>
-                            </button>
+                            {canEditShift && (
+                              <button
+                                onClick={() => handleOpenEdit(s)}
+                                className="btn btn-sm btn-action-edit border-0"
+                                title="Edit Shift"
+                              >
+                                <i className="ti ti-edit fs-5"></i>
+                              </button>
+                            )}
+                            {canDeleteShift && (
+                              <button
+                                onClick={() => handleDeleteShift(s)}
+                                className="btn btn-sm btn-action-delete border-0"
+                                title="Delete Shift"
+                              >
+                                <i className="ti ti-trash fs-5"></i>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -848,6 +859,23 @@ export default function ShiftManagement() {
                   ))}
                 </select>
               </div>
+            </div>
+          </div>
+
+          <div className="mb-3">
+            <label className="form-label fw-semibold text-dark small mb-1">Status *</label>
+            <div className="input-group">
+              <span className="input-group-text bg-white border-end-0 text-muted">
+                <i className={`ti ${shiftStatus ? 'ti-circle-check text-success' : 'ti-circle-x text-danger'}`}></i>
+              </span>
+              <select
+                className="form-select border-start-0"
+                value={shiftStatus ? 'true' : 'false'}
+                onChange={(e) => setShiftStatus(e.target.value === 'true')}
+              >
+                <option value="true">ACTIVE (Operational)</option>
+                <option value="false">INACTIVE (Disabled)</option>
+              </select>
             </div>
           </div>
 
@@ -1078,6 +1106,23 @@ export default function ShiftManagement() {
             </div>
           </div>
 
+          <div className="mb-3">
+            <label className="form-label fw-semibold text-dark small mb-1">Status *</label>
+            <div className="input-group">
+              <span className="input-group-text bg-white border-end-0 text-muted">
+                <i className={`ti ${shiftStatus ? 'ti-circle-check text-success' : 'ti-circle-x text-danger'}`}></i>
+              </span>
+              <select
+                className="form-select border-start-0"
+                value={shiftStatus ? 'true' : 'false'}
+                onChange={(e) => setShiftStatus(e.target.value === 'true')}
+              >
+                <option value="true">ACTIVE (Operational)</option>
+                <option value="false">INACTIVE (Disabled)</option>
+              </select>
+            </div>
+          </div>
+
           <div className="d-flex justify-content-end gap-2 pt-3 border-top mt-4">
             <button className="btn btn-light px-4 fw-semibold" type="button" onClick={() => setIsEditOpen(false)}>Cancel</button>
             <button className="btn btn-primary px-4 fw-semibold shadow-sm" type="submit" disabled={submitting || !isShiftChanged}>
@@ -1175,15 +1220,17 @@ export default function ShiftManagement() {
 
             {/* Modal Actions */}
             <div className="d-flex justify-content-end gap-2 pt-3 mt-2 border-top">
-              <button
-                className="btn btn-outline-primary btn-sm fw-semibold"
-                onClick={() => {
-                  setIsViewOpen(false);
-                  handleOpenEdit(viewingShift);
-                }}
-              >
-                <i className="ti ti-edit me-1"></i> Edit Shift
-              </button>
+              {canEditShift && (
+                <button
+                  className="btn btn-outline-primary btn-sm fw-semibold"
+                  onClick={() => {
+                    setIsViewOpen(false);
+                    handleOpenEdit(viewingShift);
+                  }}
+                >
+                  <i className="ti ti-edit me-1"></i> Edit Shift
+                </button>
+              )}
               <button className="btn btn-secondary btn-sm fw-semibold" onClick={() => setIsViewOpen(false)}>
                 Close
               </button>

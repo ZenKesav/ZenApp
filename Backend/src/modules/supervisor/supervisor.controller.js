@@ -56,6 +56,29 @@ const SupervisorController = {
     } catch (err) {
       next(err);
     }
+  },
+
+  async deleteTest(req, res, next) {
+    try {
+      await SupervisorService.deleteSupervisorTest(req.params.id);
+      res.json({ success: true, message: 'Supervisor test record deleted successfully.' });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateQcStatus(req, res, next) {
+    try {
+      const { status, reason } = req.body || {};
+      const normStatus = String(status || '').toUpperCase().trim();
+      if (!['HOLD', 'REJECTED', 'PASS'].includes(normStatus)) {
+        return res.status(400).json({ success: false, message: 'Invalid status. Allowed: HOLD, REJECTED, PASS.' });
+      }
+      await SupervisorService.updateSupervisorTestStatus(req.params.id, normStatus, reason || null);
+      res.json({ success: true, message: `Updated supervisor test status to ${normStatus}` });
+    } catch (err) {
+      next(err);
+    }
   }
 };
 

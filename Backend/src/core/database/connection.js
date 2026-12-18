@@ -328,12 +328,43 @@ async function initDatabase() {
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
 
+      ALTER TABLE stage04_nic_print_records ADD COLUMN IF NOT EXISTS qc_status VARCHAR(50) DEFAULT NULL;
+      ALTER TABLE stage04_nic_print_records ADD COLUMN IF NOT EXISTS qc_reason TEXT DEFAULT NULL;
+      ALTER TABLE stage04_nic_print_records ADD COLUMN IF NOT EXISTS qc_by VARCHAR(100) DEFAULT NULL;
+      ALTER TABLE stage04_nic_print_records ADD COLUMN IF NOT EXISTS qc_at TIMESTAMP DEFAULT NULL;
+
+      ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS qc_reason TEXT DEFAULT NULL;
+      ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS qc_by VARCHAR(100) DEFAULT NULL;
+      ALTER TABLE stage09_meter_records ADD COLUMN IF NOT EXISTS qc_at TIMESTAMP DEFAULT NULL;
+
       INSERT INTO permissions (code, name, category) VALUES
+        ('DASHBOARD_VIEW', 'View Dashboard', 'Dashboard'),
         ('USER_DELETE', 'Delete Users', 'User Management'),
         ('USER_PASSWORD_EDIT', 'Edit User Password', 'User Management'),
-        ('STAGE_CREATE', 'Create Stages', 'Production'),
-        ('STAGE_EDIT', 'Edit Stages', 'Production'),
-        ('STAGE_DELETE', 'Delete Stages', 'Production')
+        ('PROFILE_PASSWORD_EDIT', 'Edit Profile Password', 'Account'),
+        ('STAGE_CREATE', 'Create Stages', 'Stage Management'),
+        ('STAGE_EDIT', 'Edit Stages', 'Stage Management'),
+        ('STAGE_DELETE', 'Delete Stages', 'Stage Management'),
+        ('WORK_ID_CREATE', 'Create Work ID', 'Stage Management'),
+        ('WORK_ID_EDIT', 'Edit Work ID', 'Stage Management'),
+        ('WORK_ID_ASSIGN', 'Assign Work ID', 'Stage Management'),
+        ('WORK_ID_DELETE', 'Delete Work ID', 'Stage Management'),
+        ('PRODUCTION_VIEW', 'View Stage Production', 'Stage Production'),
+        ('PRODUCTION_HOLD', 'Hold Stage Production', 'Stage Production'),
+        ('PRODUCTION_REJECT', 'Reject Stage Production', 'Stage Production'),
+        ('PRODUCTION_DELETE', 'Delete Stage Production', 'Stage Production'),
+        ('SUPERVISOR_TEST_VIEW', 'View Supervisor Test', 'Supervisor Test'),
+        ('SUPERVISOR_TEST_HOLD', 'Hold Supervisor Test', 'Supervisor Test'),
+        ('SUPERVISOR_TEST_REJECT', 'Reject Supervisor Test', 'Supervisor Test'),
+        ('SUPERVISOR_TEST_DELETE', 'Delete Supervisor Test', 'Supervisor Test'),
+        ('QC_TEST_VIEW', 'View QC Test', 'QC Test'),
+        ('QC_TEST_HOLD', 'Hold QC Test', 'QC Test'),
+        ('QC_TEST_REJECT', 'Reject QC Test', 'QC Test'),
+        ('QC_TEST_DELETE', 'Delete QC Test', 'QC Test'),
+        ('SHIFT_VIEW', 'View Shifts', 'Shift Management'),
+        ('SHIFT_CREATE', 'Create Shifts', 'Shift Management'),
+        ('SHIFT_EDIT', 'Edit Shifts', 'Shift Management'),
+        ('SHIFT_DELETE', 'Delete Shifts', 'Shift Management')
       ON CONFLICT (code) DO NOTHING;
     `);
 

@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const Stage04Controller = require('./stage04.controller');
 const { validateJigSave } = require('./stage04.validation');
-const { optionalAuth } = require('../../../core/middlewares/auth.middleware');
+const { authMiddleware, optionalAuth, requirePermission } = require('../../../core/middlewares/auth.middleware');
 
 // Optical Port Scanning & Connection (supports /ports and /usb-ports)
 router.get('/ports', Stage04Controller.getPorts);
@@ -22,6 +22,8 @@ router.post('/run-test', optionalAuth, Stage04Controller.jigRunTest);
 router.post('/save', optionalAuth, validateJigSave, Stage04Controller.save);
 router.post('/save-db', optionalAuth, Stage04Controller.jigSaveDb);
 router.get('/records', optionalAuth, Stage04Controller.getRecords);
+router.put('/records/:id/qc-status', authMiddleware, requirePermission('PRODUCTION_HOLD', 'PRODUCTION_REJECT', 'QC_TEST_HOLD', 'QC_TEST_REJECT', 'SUPERVISOR_TEST_HOLD', 'SUPERVISOR_TEST_REJECT'), Stage04Controller.updateQcStatus);
+router.delete('/records/:id', authMiddleware, requirePermission('PRODUCTION_DELETE'), Stage04Controller.deleteRecord);
 
 // Duplicate IMEI Check & Dynamic Demo Sequence
 router.post('/check-duplicates', Stage04Controller.checkDuplicates);

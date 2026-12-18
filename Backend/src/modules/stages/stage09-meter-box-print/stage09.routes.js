@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const Stage09Controller = require('./stage09.controller');
 const { validateSaveMeter } = require('./stage09.validation');
-const { optionalAuth } = require('../../../core/middlewares/auth.middleware');
+const { authMiddleware, optionalAuth, requirePermission } = require('../../../core/middlewares/auth.middleware');
 
 // Optical Probe Endpoints
 router.get('/optical-status', optionalAuth, Stage09Controller.checkOpticalCable);
@@ -29,6 +29,8 @@ router.get('/pcb-messages', optionalAuth, Stage09Controller.getPcbMessages);
 router.post('/read-meter', optionalAuth, Stage09Controller.readMeter);
 router.post('/save-meter', optionalAuth, validateSaveMeter, Stage09Controller.saveMeter);
 router.put('/record/:id', optionalAuth, Stage09Controller.updateMeter);
+router.put('/record/:id/qc-status', authMiddleware, requirePermission('PRODUCTION_HOLD', 'PRODUCTION_REJECT', 'QC_TEST_HOLD', 'QC_TEST_REJECT', 'SUPERVISOR_TEST_HOLD', 'SUPERVISOR_TEST_REJECT'), Stage09Controller.updateQcStatus);
+router.delete('/record/:id', authMiddleware, requirePermission('PRODUCTION_DELETE'), Stage09Controller.deleteRecord);
 router.post('/print-meter', optionalAuth, Stage09Controller.printMeter);
 router.get('/record/:id', optionalAuth, Stage09Controller.getRecordById);
 router.get('/records', optionalAuth, Stage09Controller.getRecords);

@@ -507,6 +507,80 @@ const Stage04Controller = {
     } catch (err) {
       return res.status(200).json({ success: true, baseImei: '863906069410001', nextStartImei: '863906069415294', requestId });
     }
+  },
+
+  async deleteRecord(req, res) {
+    try {
+      const { query } = require('../../../core/database/connection');
+      const targetId = String(req.params.id || '').trim();
+      if (/^\d+$/.test(targetId)) {
+        await query.run(`DELETE FROM stage04_nic_print_records WHERE cycle_id = ? OR id = ?`, [parseInt(targetId, 10), parseInt(targetId, 10)]);
+      } else {
+        await query.run(`DELETE FROM stage04_nic_print_records WHERE cycle_uuid = ?`, [targetId]);
+      }
+      return res.status(200).json({ success: true, message: 'Production record deleted successfully.' });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+  },
+
+  async updateQcStatus(req, res) {
+    try {
+      const { query } = require('../../../core/database/connection');
+      const targetId = String(req.params.id || '').trim();
+      const { status, reason, channel_no, record_id } = req.body || {};
+      const normStatus = String(status || '').toUpperCase().trim();
+      if (!['HOLD', 'REJECTED', 'PASS'].includes(normStatus)) {
+        return res.status(400).json({ success: false, message: 'Invalid status. Allowed: HOLD, REJECTED, PASS.' });
+      }
+      const qcBy = req.user?.name ? `${req.user.name} (${req.user.employee_id || ''})` : (req.user?.employee_id || 'QC');
+      const cleanReason = reason ? String(reason).trim() : null;
+
+      if (record_id) {
+        await query.run(
+          `UPDATE stage04_nic_print_records
+           SET test_status = ?, qc_status = ?, qc_reason = ?, failure_reason = ?, qc_by = ?, qc_at = CURRENT_TIMESTAMP
+           WHERE record_id = ?`,
+          [normStatus, normStatus, cleanReason, normStatus === 'PASS' ? null : cleanReason, qcBy, parseInt(record_id, 10)]
+        );
+      } else if (channel_no !== undefined && channel_no !== null && channel_no !== '') {
+        const ch = parseInt(channel_no, 10);
+        if (/^\d+$/.test(targetId)) {
+          await query.run(
+            `UPDATE stage04_nic_print_records
+             SET test_status = ?, qc_status = ?, qc_reason = ?, failure_reason = ?, qc_by = ?, qc_at = CURRENT_TIMESTAMP
+             WHERE COALESCE(cycle_id, record_id) = ? AND channel_no = ?`,
+            [normStatus, normStatus, cleanReason, normStatus === 'PASS' ? null : cleanReason, qcBy, parseInt(targetId, 10), ch]
+          );
+        } else {
+          await query.run(
+            `UPDATE stage04_nic_print_records
+             SET test_status = ?, qc_status = ?, qc_reason = ?, failure_reason = ?, qc_by = ?, qc_at = CURRENT_TIMESTAMP
+             WHERE cycle_uuid = ? AND channel_no = ?`,
+            [normStatus, normStatus, cleanReason, normStatus === 'PASS' ? null : cleanReason, qcBy, targetId, ch]
+          );
+        }
+      } else {
+        if (/^\d+$/.test(targetId)) {
+          await query.run(
+            `UPDATE stage04_nic_print_records
+             SET test_status = ?, qc_status = ?, qc_reason = ?, failure_reason = ?, qc_by = ?, qc_at = CURRENT_TIMESTAMP
+             WHERE COALESCE(cycle_id, record_id) = ?`,
+            [normStatus, normStatus, cleanReason, normStatus === 'PASS' ? null : cleanReason, qcBy, parseInt(targetId, 10)]
+          );
+        } else {
+          await query.run(
+            `UPDATE stage04_nic_print_records
+             SET test_status = ?, qc_status = ?, qc_reason = ?, failure_reason = ?, qc_by = ?, qc_at = CURRENT_TIMESTAMP
+             WHERE cycle_uuid = ?`,
+            [normStatus, normStatus, cleanReason, normStatus === 'PASS' ? null : cleanReason, qcBy, targetId]
+          );
+        }
+      }
+      return res.status(200).json({ success: true, message: `Updated status to ${normStatus}` });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
   }
 };
 

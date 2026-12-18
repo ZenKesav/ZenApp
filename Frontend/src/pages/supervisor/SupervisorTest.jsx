@@ -3,10 +3,18 @@ import { useNavigate } from 'react-router-dom';
 import { supervisorTestService, stageManagementService, stage09Service, jigService } from '../../services/apiServices';
 import { SkeletonTable, Pagination, TableFilterBar, TableFilterSelect, TableStatusSelect } from '../../components/CommonComponents';
 import { useAuth } from '../../app/store';
+import { showSuccessAlert, showErrorAlert, showConfirmAlert } from '../../utils/swal';
 import { getUserAssignedStages, isFullAccessUser, formatStageDisplay } from '../../utils/stageUtils';
+import QcVerdictModal from '../../components/qc/modals/QcVerdictModal';
 
 export default function SupervisorTest() {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const canDeleteSupervisorTest = hasPermission('SUPERVISOR_TEST_DELETE');
+  const canHoldSupervisorTest = hasPermission('SUPERVISOR_TEST_HOLD');
+  const canRejectSupervisorTest = hasPermission('SUPERVISOR_TEST_REJECT');
+  const canVerdictSupervisor = canHoldSupervisorTest || canRejectSupervisorTest;
+  const [verdictTarget, setVerdictTarget] = useState(null);
+  const [verdictSubmitting, setVerdictSubmitting] = useState(false);
   const navigate = useNavigate();
 
   const isFullAccess = isFullAccessUser(user);
@@ -17,8 +25,17 @@ export default function SupervisorTest() {
   const [loading, setLoading] = useState(true);
   const [initialLoading, setInitialLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const stageStorageKey = `zenmeter_stage_filter_supervisor_${user?.id || user?.employee_id || 'default'}`;
   const [statusFilter, setStatusFilter] = useState('');
-  const [stageFilter, setStageFilter] = useState('');
+  const [stageFilter, setStageFilter] = useState(() => {
+    try {
+      const saved = localStorage.getItem(stageStorageKey);
+      if (saved && assignedStages.some(s => String(s.id) === String(saved))) {
+        return String(saved);
+      }
+    } catch (e) { }
+    return assignedStages.length > 0 ? String(assignedStages[0].id) : '';
+  });
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -260,14 +277,14 @@ export default function SupervisorTest() {
         leftExtras={
           <TableFilterSelect
             value={stageFilter}
-            onChange={setStageFilter}
+            onChange={(val) => {
+              setStageFilter(val);
+              try { localStorage.setItem(stageStorageKey, String(val || '')); } catch (e) { }
+            }}
             icon="ti-subtask"
             iconColorClass="text-primary"
             title="Filter by Stage"
           >
-            <option value="">
-              {isFullAccess ? 'All Stages' : 'All Assigned Stages'}
-            </option>
             {assignedStages.map(stg => (
               <option key={stg.id} value={String(stg.id)}>
                 Stage {stg.id}: {stg.name}
@@ -388,18 +405,60 @@ export default function SupervisorTest() {
                             <i className={`ti ${isPass ? 'ti-circle-check' : isFail ? 'ti-alert-circle' : 'ti-clock-pause'} me-1`}></i>
                             {r.status || 'PASS'}
                           </span>
+                          {(r.qc_reason || r.remarks) && (
+                            <small className="d-block text-muted mt-0.5 text-truncate" style={{ maxWidth: '180px', fontSize: '11px' }} title={r.qc_reason || r.remarks}>
+                              {r.qc_reason || r.remarks}
+                            </small>
+                          )}
                         </td>
                         <td className="small text-muted font-mono">
                           {formatDate(r.created_at)}
                         </td>
                         <td className="text-end pe-4">
-                          <button
-                            className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 fw-semibold px-3"
-                            onClick={() => handleViewRecord(r)}
-                          >
-                            <i className="ti ti-eye fs-6"></i>
-                            View
-                          </button>
+                          <div className="d-inline-flex align-items-center gap-1">
+                            {canVerdictSupervisor && (
+                              <button
+                                className="btn btn-sm btn-outline-warning d-inline-flex align-items-center gap-1 fw-semibold px-2"
+                                title={isStage09Rec ? (canHoldSupervisorTest && canRejectSupervisorTest ? 'Hold / Reject' : canHoldSupervisorTest ? 'Hold' : 'Reject') : 'Select Channel to Hold / Reject'}
+                                onClick={() => {
+                                  if (isStage09Rec) {
+                                    setVerdictTarget(r);
+                                  } else {
+                                    handleViewRecord(r);
+                                  }
+                                }}
+                              >
+                                <i className="ti ti-alert-triangle fs-6"></i>
+                                <span>{canHoldSupervisorTest && canRejectSupervisorTest ? 'Hold / Reject' : canHoldSupervisorTest ? 'Hold' : 'Reject'}</span>
+                              </button>
+                            )}
+                            <button
+                              className="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1 fw-semibold px-3"
+                              onClick={() => handleViewRecord(r)}
+                            >
+                              <i className="ti ti-eye fs-6"></i>
+                              View
+                            </button>
+                            {canDeleteSupervisorTest && (
+                              <button
+                                className="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1 fw-semibold px-2"
+                                title="Delete Supervisor Test"
+                                onClick={async () => {
+                                  const ok = await showConfirmAlert({ title: 'Delete Supervisor Test?', text: 'This action cannot be undone.', icon: 'warning', confirmButtonText: 'Delete' });
+                                  if (!ok) return;
+                                  try {
+                                    await supervisorTestService.deleteTest(r.id);
+                                    showSuccessAlert('Deleted', 'Supervisor test deleted.');
+                                    fetchTests();
+                                  } catch (err) {
+                                    showErrorAlert('Delete Failed', err.message || 'Failed to delete supervisor test.');
+                                  }
+                                }}
+                              >
+                                <i className="ti ti-trash fs-6"></i>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -429,6 +488,43 @@ export default function SupervisorTest() {
           />
         </div>
       )}
+      <QcVerdictModal
+        isOpen={Boolean(verdictTarget)}
+        onClose={() => setVerdictTarget(null)}
+        title="Supervisor Verdict (Hold / Reject)"
+        subtitle={
+          verdictTarget
+            ? (verdictTarget.meter_serial_no
+                ? `Meter: ${verdictTarget.meter_serial_no} | IMEI: ${verdictTarget.imei_no || '-'} | NIC: ${verdictTarget.nic_sr_no || '-'}`
+                : `Record: ${verdictTarget.work_id || verdictTarget.cycle_uuid || verdictTarget.id}`)
+            : ''
+        }
+        initialStatus={verdictTarget?.status || 'HOLD'}
+        initialReason={verdictTarget?.qc_reason || verdictTarget?.remarks || ''}
+        allowHold={canHoldSupervisorTest}
+        allowReject={canRejectSupervisorTest}
+        submitting={verdictSubmitting}
+        onSubmit={async ({ status, reason }) => {
+          if (!verdictTarget) return;
+          setVerdictSubmitting(true);
+          try {
+            if (verdictTarget._recordType === 'stage09' || Boolean(verdictTarget.meter_serial_no)) {
+              await stage09Service.updateQcStatus(verdictTarget.id, { status, reason });
+            } else if (verdictTarget._recordType === 'jig' || verdictTarget.cycle_id || verdictTarget.cycle_uuid) {
+              await jigService.updateQcStatus(verdictTarget.cycle_id || verdictTarget.cycle_uuid || verdictTarget.id, { status, reason });
+            } else {
+              await supervisorTestService.updateQcStatus(verdictTarget.id, { status, reason });
+            }
+            showSuccessAlert('Status Updated', `Record marked as ${status}.`);
+            setVerdictTarget(null);
+            fetchTests();
+          } catch (err) {
+            showErrorAlert('Update Failed', err.message || 'Failed to update status.');
+          } finally {
+            setVerdictSubmitting(false);
+          }
+        }}
+      />
     </>
   );
 }

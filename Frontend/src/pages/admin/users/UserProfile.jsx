@@ -7,13 +7,19 @@ import { getUserAssignedStages, ALL_STAGE_MODULES } from '../../../utils/stageUt
 const DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=150';
 
 export default function UserProfile() {
-  const { user, updateProfile } = useAuth();
+  const { user, updateProfile, hasPermission } = useAuth();
+  const canEditProfilePassword = hasPermission('PROFILE_PASSWORD_EDIT');
 
   const [name, setName] = useState(user?.name || user?.user_name || '');
   const [email, setEmail] = useState(user?.email || '');
   const [phone, setPhone] = useState(user?.phone || '9876543210');
   const [avatar, setAvatar] = useState(user?.avatar || DEFAULT_AVATAR);
   const [savingProfile, setSavingProfile] = useState(false);
+
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
 
   // Advanced Crop Modal State
   const [showCropModal, setShowCropModal] = useState(false);
@@ -339,9 +345,9 @@ export default function UserProfile() {
       <div className="row g-4">
         <div className="col-12">
           <div className="card shadow-sm border-0">
-            <div className="card-header bg-primary bg-gradient text-white px-4 py-3 rounded-top-3">
-              <h3 className="h6 fw-bold mb-0 text-white d-flex align-items-center gap-2">
-                <i className="ti ti-id fs-5"></i>
+            <div className="card-header bg-white border-bottom px-4 py-3 rounded-top-3">
+              <h3 className="h6 fw-bold mb-0 text-dark d-flex align-items-center gap-2">
+                <i className="ti ti-id fs-5 text-primary"></i>
                 <span>Logged-in User Account Profile</span>
               </h3>
             </div>
@@ -477,38 +483,111 @@ export default function UserProfile() {
                           placeholder="e.g. 9876543210"
                         />
                       </div>
+
+                      {canEditProfilePassword && (
+                        <>
+                          <div className="col-12 mt-3 pt-3 border-top">
+                            <h6 className="fw-bold text-uppercase text-primary small mb-0">
+                              <i className="ti ti-key me-1"></i> Change Profile Password
+                            </h6>
+                          </div>
+                          <div className="col-md-5">
+                            <label className="form-label fw-semibold text-dark small">New Password</label>
+                            <div className="input-group">
+                              <input
+                                type={showNewPassword ? 'text' : 'password'}
+                                className="form-control"
+                                value={newPassword}
+                                onChange={(e) => setNewPassword(e.target.value)}
+                                placeholder="Enter new password"
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-outline-secondary"
+                                onClick={() => setShowNewPassword(v => !v)}
+                              >
+                                <i className={`ti ${showNewPassword ? 'ti-eye-off' : 'ti-eye'}`}></i>
+                              </button>
+                            </div>
+                          </div>
+                          <div className="col-md-5">
+                            <label className="form-label fw-semibold text-dark small">Confirm Password</label>
+                            <input
+                              type={showNewPassword ? 'text' : 'password'}
+                              className="form-control"
+                              value={confirmPassword}
+                              onChange={(e) => setConfirmPassword(e.target.value)}
+                              placeholder="Confirm new password"
+                            />
+                          </div>
+                          <div className="col-md-2 d-flex align-items-end">
+                            <button
+                              type="button"
+                              className="btn btn-primary w-100 fw-semibold"
+                              disabled={savingPassword}
+                              onClick={async () => {
+                                if (!newPassword || newPassword.length < 6) {
+                                  showErrorAlert('Invalid Password', 'Password must be at least 6 characters.');
+                                  return;
+                                }
+                                if (newPassword !== confirmPassword) {
+                                  showErrorAlert('Password Mismatch', 'New password and confirm password do not match.');
+                                  return;
+                                }
+                                setSavingPassword(true);
+                                try {
+                                  await userService.updateOwnProfile({ password: newPassword });
+                                  setNewPassword('');
+                                  setConfirmPassword('');
+                                  showSuccessAlert('Password Updated', 'Your profile password has been updated.');
+                                } catch (err) {
+                                  showErrorAlert('Update Failed', err.message || 'Failed to update password.');
+                                } finally {
+                                  setSavingPassword(false);
+                                }
+                              }}
+                            >
+                              {savingPassword ? 'Saving...' : 'Update'}
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
 
-                  {/* Full Width (col-12) Row Covering Under Left Avatar: Assigned Production Line Stages */}
-                  <div className="col-12 pt-2">
-                    {(() => {
-                      const normRole = (user?.role || '').toUpperCase();
-                      const isAdminRole = normRole.includes('ADMIN') || normRole.includes('IT');
-                      const isQcRole = normRole.includes('QC');
-                      const isSupervisorRole = normRole.includes('SUPERVISOR');
-                      const userStages = getUserAssignedStages(user);
+                  {/* Full Width (col-12) Row Covering Under Left Avatar: Assigned Production Line Stages (Operator only) */}
+                  {(() => {
+                    const normRole = (user?.role || '').toUpperCase();
+                    const isAdminRole = normRole.includes('ADMIN') || normRole.includes('IT');
+                    const isQcRole = normRole.includes('QC');
+                    const isSupervisorRole = normRole.includes('SUPERVISOR');
+                    const isReportViewerRole = normRole.includes('REPORT') || normRole.includes('VIEWER');
+                    if (isAdminRole || isQcRole || isSupervisorRole || isReportViewerRole) {
+                      return null;
+                    }
+                    const userStages = getUserAssignedStages(user);
 
-                      // Stage-specific icons matching the reference image
-                      const getStageIcon = (sId) => {
-                        const n = Number(sId);
-                        switch (n) {
-                          case 1: return 'ti-code';
-                          case 2: return 'ti-wifi';
-                          case 3: return 'ti-box';
-                          case 4: return 'ti-printer';
-                          case 5: return 'ti-package';
-                          case 6: return 'ti-bolt';
-                          case 7: return 'ti-shield-check';
-                          case 8: return 'ti-cpu';
-                          case 9: return 'ti-box-seam';
-                          case 10: return 'ti-package';
-                          case 11: return 'ti-box';
-                          default: return 'ti-subtask';
-                        }
-                      };
+                    // Stage-specific icons matching the reference image
+                    const getStageIcon = (sId) => {
+                      const n = Number(sId);
+                      switch (n) {
+                        case 1: return 'ti-code';
+                        case 2: return 'ti-wifi';
+                        case 3: return 'ti-box';
+                        case 4: return 'ti-printer';
+                        case 5: return 'ti-package';
+                        case 6: return 'ti-bolt';
+                        case 7: return 'ti-shield-check';
+                        case 8: return 'ti-cpu';
+                        case 9: return 'ti-box-seam';
+                        case 10: return 'ti-package';
+                        case 11: return 'ti-box';
+                        default: return 'ti-subtask';
+                      }
+                    };
 
-                      return (
+                    return (
+                      <div className="col-12 pt-2">
                         <div className="card border rounded-3 overflow-hidden shadow-2xs" style={{ borderColor: '#e5e7eb', backgroundColor: '#ffffff' }}>
                           {/* Header Bar matching image layout */}
                           <div className="p-3 bg-white border-bottom d-flex align-items-center justify-content-between flex-wrap gap-2">
@@ -667,9 +746,9 @@ export default function UserProfile() {
                             )}
                           </div>
                         </div>
-                      );
-                    })()}
-                  </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </form>
             </div>

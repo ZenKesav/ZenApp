@@ -11,10 +11,10 @@ router.post('/upload-actual-print', StageFormController.uploadActualPrintFile);
 router.get('/forms/active', StageFormController.getActiveForm);
 router.get('/forms/:id/dlms-secrets', authMiddleware, StageFormController.getDlmsSecrets);
 router.get('/forms', StageFormController.getForms);
-router.post('/forms', StageFormController.createForm);
-router.put('/forms/:id/assign', authMiddleware, requirePermission('STAGE_ASSIGN'), StageFormController.assignForm);
-router.put('/forms/:id', StageFormController.updateForm);
-router.delete('/forms/:id', StageFormController.deleteForm);
+router.post('/forms', authMiddleware, requirePermission('WORK_ID_CREATE', 'STAGE_CREATE'), StageFormController.createForm);
+router.put('/forms/:id/assign', authMiddleware, requirePermission('WORK_ID_ASSIGN', 'STAGE_ASSIGN'), StageFormController.assignForm);
+router.put('/forms/:id', authMiddleware, requirePermission('WORK_ID_EDIT', 'STAGE_EDIT'), StageFormController.updateForm);
+router.delete('/forms/:id', authMiddleware, requirePermission('WORK_ID_DELETE', 'STAGE_DELETE'), StageFormController.deleteForm);
 
 // Stage Master CRUD
 router.get('/', StageManagementController.getStages);

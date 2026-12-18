@@ -212,6 +212,16 @@ const QcInspectionModel = {
         try { client.release(); } catch (e) { }
       }
     }
+  },
+
+  async deleteQcTest(id) {
+    await query.run(`DELETE FROM qc_tests WHERE id = ?`, [id]);
+    return true;
+  },
+
+  async updateQcTestStatus(id, status, reason) {
+    await query.run(`UPDATE qc_tests SET status = ?, remarks = ? WHERE id = ?`, [status, reason || null, id]);
+    return true;
   }
 
 };

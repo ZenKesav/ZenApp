@@ -3,19 +3,34 @@ import { useParams, useNavigate, useLocation, useSearchParams } from 'react-rout
 import { stage09Service, jigService, stageManagementService, supervisorTestService, qcTestService } from '../../../services/apiServices';
 import { LoadingSpinner } from '../../../components/CommonComponents';
 import { useAuth } from '../../../app/store';
+import { showSuccessAlert, showErrorAlert } from '../../../utils/swal';
+import QcVerdictModal from '../../../components/qc/modals/QcVerdictModal';
 
 export default function StageProductionDetailView() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const [verdictModal, setVerdictModal] = useState(null);
+  const [verdictSubmitting, setVerdictSubmitting] = useState(false);
 
   const recordTypeParam = searchParams.get('type') || location.state?.recordType || '';
   const stageIdParam = searchParams.get('stage') || location.state?.stageId || '';
   const workIdParam = searchParams.get('workId') || location.state?.workId || '';
   const isSupervisorContext = location.pathname.includes('supervisor-test');
   const isQcContext = location.pathname.includes('qc-test');
+  const canHoldRecord = isQcContext
+    ? hasPermission('QC_TEST_HOLD')
+    : isSupervisorContext
+      ? hasPermission('SUPERVISOR_TEST_HOLD')
+      : hasPermission('PRODUCTION_HOLD');
+  const canRejectRecord = isQcContext
+    ? hasPermission('QC_TEST_REJECT')
+    : isSupervisorContext
+      ? hasPermission('SUPERVISOR_TEST_REJECT')
+      : hasPermission('PRODUCTION_REJECT');
+  const canVerdictRecord = canHoldRecord || canRejectRecord;
   const returnToPath =
     location.state?.from ||
     searchParams.get('from') ||
@@ -257,19 +272,26 @@ export default function StageProductionDetailView() {
                 <span className="badge bg-primary text-white font-mono px-2.5 py-1 fs-6">
                   Stage #{effectiveStageId}
                 </span>
-                <span className="badge bg-success-subtle text-success border border-success px-2.5 py-1 fs-6">
-                  <i className="ti ti-circle-check me-1"></i>
-                  {record.status || 'PASS'}
-                </span>
+                {(() => {
+                  const st = String(record.status || 'PASS').toUpperCase();
+                  const isHold = st === 'HOLD';
+                  const isRej = st === 'REJECTED' || st === 'REJECT' || st === 'FAIL';
+                  return (
+                    <span className={`badge ${isRej ? 'bg-danger-subtle text-danger border border-danger' : isHold ? 'bg-warning-subtle text-warning-emphasis border border-warning' : 'bg-success-subtle text-success border border-success'} px-2.5 py-1 fs-6`}>
+                      <i className={`ti ${isRej ? 'ti-alert-circle' : isHold ? 'ti-clock-pause' : 'ti-circle-check'} me-1`}></i>
+                      {st}
+                    </span>
+                  );
+                })()}
                 {isMeterPrintRecord && (
                   <span
                     className={`badge px-2.5 py-1 fs-6 ${isPrinted
-                      ? 'bg-primary-subtle text-primary border border-primary-subtle'
-                      : 'bg-warning-subtle text-warning-emphasis border border-warning-subtle'
+                      ? 'bg-success-subtle text-success border border-success-subtle'
+                      : 'bg-danger-subtle text-danger border border-danger-subtle'
                       }`}
                   >
-                    <i className={`ti ${isPrinted ? 'ti-printer' : 'ti-clock'} me-1`}></i>
-                    {isPrinted ? 'Printed' : 'Print Pending'}
+                    <i className={`ti ${isPrinted ? 'ti-printer' : 'ti-printer-off'} me-1`}></i>
+                    {isPrinted ? 'Printed' : 'No Print'}
                   </span>
                 )}
               </div>
@@ -442,14 +464,14 @@ export default function StageProductionDetailView() {
                 <div className="col-12 col-sm-6 col-md-3">
                   <span className="text-muted small d-block mb-1">Laser Print Status</span>
                   {isPrinted ? (
-                    <span className="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-1.5 font-mono fs-6">
+                    <span className="badge bg-success-subtle text-success border border-success-subtle px-3 py-1.5 font-mono fs-6">
                       <i className="ti ti-printer me-1"></i>
                       {record.print}
                     </span>
                   ) : (
-                    <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-3 py-1.5 font-mono">
-                      <i className="ti ti-clock me-1"></i>
-                      Pending Print
+                    <span className="badge bg-danger-subtle text-danger border border-danger-subtle px-3 py-1.5 font-mono">
+                      <i className="ti ti-printer-off me-1"></i>
+                      No Print
                     </span>
                   )}
                 </div>
@@ -495,9 +517,12 @@ export default function StageProductionDetailView() {
                 const chList = record.channels || [];
                 const chData = chList.find(c => c.channel_no === chNo || c.ch === chNo) || {};
 
-                const statusStr = chData.status || 'NCON';
+                const statusStr = String(chData.qc_status || chData.status || 'NCON').toUpperCase();
                 const isPass = statusStr === 'PASS' || statusStr === 'CON';
+                const isHold = statusStr === 'HOLD';
+                const isRejected = statusStr === 'REJECTED' || statusStr === 'REJECT' || statusStr === 'FAIL';
                 const isDup = statusStr === 'DUPLICATE';
+                const chReason = chData.qc_reason || chData.failure_reason || '';
 
                 const nicUuid = chData.nic_uuid || (isPass ? `ZMRDNIC000${chNo}` : '-');
                 const imeiVal = chData.imei || '-';
@@ -508,8 +533,15 @@ export default function StageProductionDetailView() {
                 return (
                   <div className="col-lg-3 col-md-6 col-12" key={`ch-${chNo}`}>
                     <div
-                      className={`border rounded-3 p-3 h-100 bg-white shadow-2xs ${isPass ? 'border-success border-2 shadow-sm' : isDup ? 'border-warning border-2' : ''
-                        }`}
+                      className={`border rounded-3 p-3 h-100 bg-white shadow-2xs d-flex flex-column ${
+                        isRejected
+                          ? 'border-danger border-2 shadow-sm'
+                          : isHold || isDup
+                            ? 'border-warning border-2 shadow-sm'
+                            : isPass
+                              ? 'border-success border-2 shadow-sm'
+                              : ''
+                      }`}
                     >
                       <div className="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
                         <span className="fw-bold small text-dark d-flex align-items-center gap-1.5">
@@ -517,15 +549,24 @@ export default function StageProductionDetailView() {
                           <span>Channel {chNo}</span>
                         </span>
                         <span
-                          className={`badge ${isPass ? 'bg-success text-white' : isDup ? 'bg-warning text-dark' : 'bg-secondary text-white'
-                            } px-2.5 py-1 font-mono text-uppercase`}
+                          className={`badge ${
+                            isRejected
+                              ? 'bg-danger text-white'
+                              : isHold
+                                ? 'bg-warning text-dark'
+                                : isPass
+                                  ? 'bg-success text-white'
+                                  : isDup
+                                    ? 'bg-warning text-dark'
+                                    : 'bg-secondary text-white'
+                          } px-2.5 py-1 font-mono text-uppercase`}
                           style={{ fontSize: '11px' }}
                         >
-                          {isPass ? '✓ PASS' : isDup ? 'DUPLICATE' : 'NCON'}
+                          {isPass ? '✓ PASS' : isHold ? 'HOLD' : isRejected ? 'REJECTED' : isDup ? 'DUPLICATE' : 'NCON'}
                         </span>
                       </div>
 
-                      <div className="font-mono space-y-1" style={{ fontSize: '12px', lineHeight: '1.7' }}>
+                      <div className="font-mono space-y-1 flex-grow-1" style={{ fontSize: '12px', lineHeight: '1.7' }}>
                         <div className="d-flex justify-content-between align-items-center">
                           <span className="text-muted">nic_uuid:</span>
                           <span className={`fw-bold font-mono ${nicUuid && nicUuid !== '-' ? 'text-primary' : 'text-muted'}`}>
@@ -550,7 +591,25 @@ export default function StageProductionDetailView() {
                           <span className="text-muted">sig:</span>
                           <span className="text-dark font-mono">{sigVal}</span>
                         </div>
+                        {chReason && (
+                          <div className={`mt-2 p-2 rounded small ${isRejected ? 'bg-danger-subtle text-danger' : 'bg-warning-subtle text-warning-emphasis'}`} style={{ fontSize: '11px', lineHeight: '1.35' }}>
+                            <strong>Reason:</strong> {chReason}
+                          </div>
+                        )}
                       </div>
+
+                      {canVerdictRecord && (
+                        <div className="mt-2 pt-2 border-top d-flex justify-content-end">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-warning w-100 fw-semibold py-1 d-inline-flex align-items-center justify-content-center gap-1"
+                            onClick={() => setVerdictModal({ mode: 'channel', channelNo: chNo, chData })}
+                          >
+                            <i className="ti ti-alert-triangle"></i>
+                            <span>{canHoldRecord && canRejectRecord ? 'Hold / Reject' : canHoldRecord ? 'Hold' : 'Reject'}</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -624,6 +683,89 @@ export default function StageProductionDetailView() {
           </div>
         </div>
       )}
+
+      <QcVerdictModal
+        isOpen={Boolean(verdictModal)}
+        onClose={() => setVerdictModal(null)}
+        title={verdictModal?.mode === 'channel' ? `Channel ${verdictModal.channelNo} — QC Verdict` : 'QC Verdict (Hold / Reject)'}
+        subtitle={
+          verdictModal?.mode === 'channel'
+            ? `NIC UUID: ${verdictModal?.chData?.nic_uuid || `Channel ${verdictModal.channelNo}`}`
+            : `Record: ${record?.work_id || record?.cycle_uuid || record?.meter_serial_no || record?.id}`
+        }
+        initialStatus={
+          verdictModal?.mode === 'channel'
+            ? (verdictModal?.chData?.qc_status || verdictModal?.chData?.status || 'HOLD')
+            : (record?.status || 'HOLD')
+        }
+        initialReason={
+          verdictModal?.mode === 'channel'
+            ? (verdictModal?.chData?.qc_reason || verdictModal?.chData?.failure_reason || '')
+            : (record?.qc_reason || record?.remarks || '')
+        }
+        allowHold={canHoldRecord}
+        allowReject={canRejectRecord}
+        submitting={verdictSubmitting}
+        onSubmit={async ({ status, reason }) => {
+          if (!record || !verdictModal) return;
+          setVerdictSubmitting(true);
+          try {
+            if (verdictModal.mode === 'channel') {
+              const targetCycleId = record.cycle_id || record.cycle_uuid || record.id;
+              await jigService.updateQcStatus(targetCycleId, {
+                status,
+                reason,
+                channel_no: verdictModal.channelNo,
+                record_id: verdictModal.chData?.id
+              });
+              setRecord(prev => {
+                if (!prev) return prev;
+                const updatedChannels = (prev.channels || []).map(c =>
+                  (c.channel_no === verdictModal.channelNo || c.ch === verdictModal.channelNo)
+                    ? { ...c, status, qc_status: status, qc_reason: status === 'PASS' ? null : reason }
+                    : c
+                );
+                const hasHold = updatedChannels.some(c => String(c.qc_status || c.status || '').toUpperCase() === 'HOLD');
+                const hasRej = updatedChannels.some(c => ['REJECTED', 'REJECT'].includes(String(c.qc_status || c.status || '').toUpperCase()));
+                const nextStatus = hasRej ? 'REJECTED' : hasHold ? 'HOLD' : 'PASS';
+                return {
+                  ...prev,
+                  status: nextStatus,
+                  passed_channels: updatedChannels.filter(c => String(c.qc_status || c.status || '').toUpperCase() === 'PASS').length,
+                  channels: updatedChannels
+                };
+              });
+              showSuccessAlert('Channel Updated', `Channel ${verdictModal.channelNo} marked as ${status}.`);
+            } else if (isMeterPrintRecord) {
+              await stage09Service.updateQcStatus(record.id, { status, reason });
+              setRecord(prev => prev ? { ...prev, status, qc_reason: status === 'PASS' ? null : reason } : prev);
+              showSuccessAlert('QC Status Updated', `Record marked as ${status}.`);
+            } else if (isJigRecord) {
+              await jigService.updateQcStatus(record.cycle_id || record.cycle_uuid || record.id, { status, reason });
+              setRecord(prev => {
+                if (!prev) return prev;
+                const updatedChannels = (prev.channels || []).map(c => ({
+                  ...c,
+                  status,
+                  qc_status: status,
+                  qc_reason: status === 'PASS' ? null : reason
+                }));
+                return { ...prev, status, qc_reason: status === 'PASS' ? null : reason, channels: updatedChannels };
+              });
+              showSuccessAlert('QC Status Updated', `Record marked as ${status}.`);
+            } else {
+              await qcTestService.updateQcStatus(record.id, { status, reason });
+              setRecord(prev => prev ? { ...prev, status, remarks: reason } : prev);
+              showSuccessAlert('QC Status Updated', `Record marked as ${status}.`);
+            }
+            setVerdictModal(null);
+          } catch (err) {
+            showErrorAlert('Update Failed', err.message || 'Failed to update QC status.');
+          } finally {
+            setVerdictSubmitting(false);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -544,6 +544,38 @@ const Stage09Controller = {
     } catch (err) {
       return res.status(400).json({ success: false, message: err.message });
     }
+  },
+
+  async deleteRecord(req, res) {
+    try {
+      const { query } = require('../../../core/database/connection');
+      await query.run(`DELETE FROM stage09_meter_records WHERE id = ?`, [req.params.id]);
+      return res.status(200).json({ success: true, message: 'Stage 09 record deleted successfully.' });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+  },
+
+  async updateQcStatus(req, res) {
+    try {
+      const { query } = require('../../../core/database/connection');
+      const { status, reason } = req.body || {};
+      const normStatus = String(status || '').toUpperCase().trim();
+      if (!['HOLD', 'REJECTED', 'PASS'].includes(normStatus)) {
+        return res.status(400).json({ success: false, message: 'Invalid status. Allowed: HOLD, REJECTED, PASS.' });
+      }
+      const qcBy = req.user?.name ? `${req.user.name} (${req.user.employee_id || ''})` : (req.user?.employee_id || 'QC');
+      const cleanReason = reason ? String(reason).trim() : null;
+      await query.run(
+        `UPDATE stage09_meter_records
+         SET status = ?, qc_reason = ?, qc_by = ?, qc_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [normStatus, normStatus === 'PASS' ? null : cleanReason, qcBy, req.params.id]
+      );
+      return res.status(200).json({ success: true, message: `Updated status to ${normStatus}` });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
   }
 };
 
