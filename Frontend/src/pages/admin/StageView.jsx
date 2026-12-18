@@ -17,6 +17,58 @@ const createEmptyDlmsConfig = () => ({
   dlms_auth_key: ''
 });
 
+const STAGE_07_FIELDS = Array.from({ length: 48 }, (_, i) => ({
+  key: `test${i + 1}`,
+  label: `Test${i + 1}`
+}));
+
+const createDefaultStage07FieldStatuses = () =>
+  STAGE_07_FIELDS.reduce((statuses, { key }) => {
+    statuses[key] = true;
+    return statuses;
+  }, {});
+
+function Stage07FieldToggles({ statuses, onChange, onToggleAll }) {
+  const allActive = STAGE_07_FIELDS.every(({ key }) => Boolean(statuses[key]));
+  return (
+    <div className="mb-3">
+      <div className="d-flex align-items-center justify-content-between mb-2">
+        <h6 className="form-label fw-semibold text-dark mb-0">Scan Meter Seriel Number</h6>
+        <button
+          type="button"
+          className="btn btn-sm btn-outline-primary py-0 px-2"
+          style={{ fontSize: '0.75rem' }}
+          onClick={() => onToggleAll(!allActive)}
+        >
+          {allActive ? 'Deactivate All' : 'Activate All'}
+        </button>
+      </div>
+      <div className="row g-2">
+        {STAGE_07_FIELDS.map(({ key, label }) => (
+          <div className="col-6 col-md-4 col-lg-3" key={key}>
+            <div className="d-flex align-items-center justify-content-between gap-2 border rounded-2 px-2 py-2 bg-white">
+              <span className="small fw-medium text-dark">{label}</span>
+              <div className="form-check form-switch d-flex align-items-center gap-1 mb-0">
+                <span className={`small ${statuses[key] ? 'text-success' : 'text-muted'}`} style={{ fontSize: '0.72rem' }}>
+                  {statuses[key] ? 'Active' : 'Inactive'}
+                </span>
+                <input
+                  type="checkbox"
+                  className="form-check-input m-0"
+                  role="switch"
+                  aria-label={`${label} active`}
+                  checked={Boolean(statuses[key])}
+                  onChange={(event) => onChange(key, event.target.checked)}
+                />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const STAGE_08_FIELDS = [
   { key: 'hologramSeal1', label: 'Hologram Seal 1' },
   { key: 'hologramSeal2', label: 'Hologram Seal 2' },
@@ -49,8 +101,8 @@ function Stage08FieldToggles({ statuses, onChange }) {
       <h6 className="form-label fw-semibold text-dark">PVC Seal Fields</h6>
       <div className="row g-2">
         {STAGE_08_FIELDS.map(({ key, label }) => (
-          <div className="col-md-6" key={key}>
-            <div className="d-flex align-items-center justify-content-between gap-3 border rounded-2 px-3 py-2">
+          <div className="col-md-4" key={key}>
+            <div className="d-flex align-items-center justify-content-between gap-2 border rounded-2 px-3 py-2 bg-white h-100">
               <span className="small fw-medium text-dark">{label}</span>
               <div className="form-check form-switch d-flex align-items-center gap-2 mb-0">
                 <span className={`small ${statuses[key] ? 'text-success' : 'text-muted'}`}>
@@ -110,6 +162,7 @@ export default function StageView() {
   const [newDescription, setNewDescription] = useState('');
   const [suggestedFormId, setSuggestedFormId] = useState('');
   const [suggestedBatchNo, setSuggestedBatchNo] = useState('');
+  const [newStage07FieldStatuses, setNewStage07FieldStatuses] = useState(createDefaultStage07FieldStatuses);
   const [newStage08FieldStatuses, setNewStage08FieldStatuses] = useState(createDefaultStage08FieldStatuses);
   const [formSubmitting, setFormSubmitting] = useState(false);
 
@@ -129,6 +182,7 @@ export default function StageView() {
   const [editMonthYear, setEditMonthYear] = useState('');
   const [editTargetQty, setEditTargetQty] = useState(100);
   const [editFormDescription, setEditFormDescription] = useState('');
+  const [editStage07FieldStatuses, setEditStage07FieldStatuses] = useState(createDefaultStage07FieldStatuses);
   const [editStage08FieldStatuses, setEditStage08FieldStatuses] = useState(createDefaultStage08FieldStatuses);
   const [editVariableTexts, setEditVariableTexts] = useState([]);
   const [editLogos, setEditLogos] = useState([]);
@@ -260,12 +314,8 @@ export default function StageView() {
   const isStage9 = Boolean(stage && Number(stage.stage_number) === 9);
   const isStage10 = Boolean(stage && Number(stage.stage_number) === 10);
   const isStage11 = Boolean(stage && Number(stage.stage_number) === 11);
-  const isBodyPrintStage =
-    stage &&
-    ((stage.stage_name && (stage.stage_name.toLowerCase().includes('body print') || stage.stage_name.toLowerCase().includes('inside print'))) ||
-      Number(stage.stage_number) === 4 ||
-      Number(stage.stage_number) === 9);
-  const isActualPrintSplitStage = Boolean(isStage1 || isStage2 || isStage6 || isStage7 || isStage10 || isStage11);
+  const isBodyPrintStage = Boolean(isStage4 || isStage9);
+  const isActualPrintSplitStage = false;
   const hideMonthYear = Boolean(isStage1 || isStage2 || isStage4 || isStage6 || isStage7 || isStage8 || isStage9 || isStage10 || isStage11);
   const hasPrintLayoutEditor = Boolean(isBodyPrintStage || isActualPrintSplitStage);
   const isActualPrintOnlyStage = Boolean(isStage4 || isStage9 || isActualPrintSplitStage);
@@ -301,6 +351,7 @@ export default function StageView() {
     setNewMonthYear('');
     setNewTargetQty('');
     setNewDescription('');
+    setNewStage07FieldStatuses(createDefaultStage07FieldStatuses());
     setNewStage08FieldStatuses(createDefaultStage08FieldStatuses());
     setNewDlmsConfig(createEmptyDlmsConfig());
     setNewVariableTexts([
@@ -422,9 +473,11 @@ export default function StageView() {
             actualPrintImageName: newActualPrintImageName || ''
           }
           : null;
-      const finalPrintConfigPayload = isStage8
-        ? { ...(printConfigPayload || {}), stage08FieldStatuses: newStage08FieldStatuses }
-        : printConfigPayload;
+      const finalPrintConfigPayload = isStage7
+        ? { ...(printConfigPayload || {}), stage07FieldStatuses: newStage07FieldStatuses }
+        : isStage8
+          ? { ...(printConfigPayload || {}), stage08FieldStatuses: newStage08FieldStatuses }
+          : printConfigPayload;
 
       const res = await stageManagementService.createForm({
         form_id: trimmedFormId,
@@ -466,6 +519,10 @@ export default function StageView() {
     setEditMonthYear(hideMonthYear ? '' : (form.month_year || form.print_config?.mfgDate || ''));
     setEditTargetQty(form.target_quantity || 100);
     setEditFormDescription(form.description || '');
+    setEditStage07FieldStatuses({
+      ...createDefaultStage07FieldStatuses(),
+      ...(form.print_config?.stage07FieldStatuses || {})
+    });
     setEditStage08FieldStatuses({
       ...createDefaultStage08FieldStatuses(),
       ...(form.print_config?.stage08FieldStatuses || {})
@@ -589,9 +646,11 @@ export default function StageView() {
             actualPrintImageName: editActualPrintImageName || ''
           }
           : editingForm.print_config;
-      const finalPrintConfig = isStage8
-        ? { ...(updatedPrintConfig || {}), mfgDate: '', stage08FieldStatuses: editStage08FieldStatuses }
-        : updatedPrintConfig;
+      const finalPrintConfig = isStage7
+        ? { ...(updatedPrintConfig || {}), mfgDate: '', stage07FieldStatuses: editStage07FieldStatuses }
+        : isStage8
+          ? { ...(updatedPrintConfig || {}), mfgDate: '', stage08FieldStatuses: editStage08FieldStatuses }
+          : updatedPrintConfig;
 
       const targetId = editingForm.id || editingForm.form_id;
       const dlmsUpdatePayload = {};
@@ -975,8 +1034,8 @@ export default function StageView() {
                                   onClick={() => handleToggleFormStatus(form)}
                                   disabled={isToggling}
                                   className={`btn btn-sm px-2.5 py-1 rounded-pill d-inline-flex align-items-center gap-1.5 fw-semibold shadow-2xs ${isActive
-                                      ? 'btn-success-subtle text-success border border-success-subtle'
-                                      : 'btn-secondary-subtle text-secondary border border-secondary-subtle'
+                                    ? 'btn-success-subtle text-success border border-success-subtle'
+                                    : 'btn-secondary-subtle text-secondary border border-secondary-subtle'
                                     }`}
                                   style={{
                                     fontSize: '11.5px',
@@ -994,8 +1053,8 @@ export default function StageView() {
                                   ) : (
                                     <i
                                       className={`ti ${isActive
-                                          ? 'ti-toggle-right text-success fs-5'
-                                          : 'ti-toggle-left text-muted fs-5'
+                                        ? 'ti-toggle-right text-success fs-5'
+                                        : 'ti-toggle-left text-muted fs-5'
                                         }`}
                                     ></i>
                                   )}
@@ -1078,10 +1137,10 @@ export default function StageView() {
             <div className="d-flex align-items-center gap-2">
               <span
                 className={`badge px-2.5 py-1 font-mono ${workOrderMode === 'create'
-                    ? 'bg-primary text-white'
-                    : workOrderMode === 'edit'
-                      ? 'bg-warning-subtle text-warning-emphasis border border-warning'
-                      : 'bg-info-subtle text-info-emphasis border border-info'
+                  ? 'bg-primary text-white'
+                  : workOrderMode === 'edit'
+                    ? 'bg-warning-subtle text-warning-emphasis border border-warning'
+                    : 'bg-info-subtle text-info-emphasis border border-info'
                   }`}
               >
                 {workOrderMode.toUpperCase()}
@@ -1307,10 +1366,10 @@ export default function StageView() {
                     }
                   />
                 ) : (
-                  <div className={isStage8 ? 'mx-auto' : ''} style={isStage8 ? { maxWidth: '760px' } : undefined}>
-                    <div className={isStage8 ? 'row g-2 mb-3' : ''}>
-                      <div className={isStage8 ? 'col-12 col-md-6' : 'mb-3'}>
-                        <label className="form-label fw-semibold text-dark small">Work ID / Form ID *</label>
+                  <div className="w-100">
+                    <div className="row g-2 mb-3">
+                      <div className="col-12 col-sm-6 col-lg-3">
+                        <label className="form-label fw-semibold text-dark small mb-1">Work ID / Form ID *</label>
                         <input
                           type="text"
                           className="form-control form-control-sm font-mono fw-bold text-primary"
@@ -1320,8 +1379,8 @@ export default function StageView() {
                           required
                         />
                       </div>
-                      <div className={isStage8 ? 'col-12 col-md-6' : 'mb-3'}>
-                        <label className="form-label fw-semibold text-dark small">Form Title *</label>
+                      <div className="col-12 col-sm-6 col-lg-3">
+                        <label className="form-label fw-semibold text-dark small mb-1">Form Title *</label>
                         <input
                           type="text"
                           className="form-control form-control-sm"
@@ -1331,10 +1390,8 @@ export default function StageView() {
                           required
                         />
                       </div>
-                    </div>
-                    <div className="row g-2 mb-3">
-                      <div className={isStage8 ? 'col-12 col-sm-6' : 'col-6'}>
-                        <label className="form-label fw-semibold text-dark small text-nowrap">Batch No *</label>
+                      <div className="col-12 col-sm-6 col-lg-3">
+                        <label className="form-label fw-semibold text-dark small text-nowrap mb-1">Batch No *</label>
                         <input
                           type="text"
                           className="form-control form-control-sm font-mono"
@@ -1344,8 +1401,8 @@ export default function StageView() {
                           required
                         />
                       </div>
-                      <div className={isStage8 ? 'col-12 col-sm-6' : 'col-6'}>
-                        <label className="form-label fw-semibold text-dark small text-nowrap">Target Quantity *</label>
+                      <div className="col-12 col-sm-6 col-lg-3">
+                        <label className="form-label fw-semibold text-dark small text-nowrap mb-1">Target Quantity *</label>
                         <input
                           type="number"
                           min="1"
@@ -1357,6 +1414,21 @@ export default function StageView() {
                         />
                       </div>
                     </div>
+                    {isStage7 && (
+                      <Stage07FieldToggles
+                        statuses={newStage07FieldStatuses}
+                        onChange={(key, active) =>
+                          setNewStage07FieldStatuses((current) => ({ ...current, [key]: active }))
+                        }
+                        onToggleAll={(active) => {
+                          const next = {};
+                          STAGE_07_FIELDS.forEach(({ key }) => {
+                            next[key] = active;
+                          });
+                          setNewStage07FieldStatuses(next);
+                        }}
+                      />
+                    )}
                     {isStage8 && (
                       <Stage08FieldToggles
                         statuses={newStage08FieldStatuses}
@@ -1379,12 +1451,12 @@ export default function StageView() {
                         </div>
                       </div>
                     )}
-                    <div className={isStage8 ? 'row g-2 mb-3' : ''}>
-                      <div className={isStage8 ? 'col-12 col-md-6' : 'mb-3'}>
+                    <div className={(isStage7 || isStage8) ? 'row g-2 mb-3' : ''}>
+                      <div className={(isStage7 || isStage8) ? 'col-12 col-md-6' : 'mb-3'}>
                         <label className="form-label fw-semibold text-dark small">Description</label>
                         <textarea
                           className="form-control form-control-sm"
-                          rows={isStage8 ? 3 : 2}
+                          rows={(isStage7 || isStage8) ? 3 : 2}
                           value={newDescription}
                           onChange={(e) => setNewDescription(e.target.value)}
                           placeholder="Enter work order description..."
@@ -1615,10 +1687,10 @@ export default function StageView() {
                     }
                   />
                 ) : (
-                  <div className={isStage8 ? 'mx-auto' : ''} style={isStage8 ? { maxWidth: '760px' } : undefined}>
-                    <div className={isStage8 ? 'row g-2 mb-3' : ''}>
-                      <div className={isStage8 ? 'col-12 col-md-6' : 'mb-3'}>
-                        <label className="form-label fw-semibold text-dark small">
+                  <div className="w-100">
+                    <div className="row g-2 mb-3">
+                      <div className="col-12 col-sm-6 col-lg-3">
+                        <label className="form-label fw-semibold text-dark small mb-1">
                           Work ID (Read-only) <span className="text-danger">*</span>
                         </label>
                         <input
@@ -1630,8 +1702,8 @@ export default function StageView() {
                         />
                         <small className="text-muted text-xs">Work ID cannot be changed</small>
                       </div>
-                      <div className={isStage8 ? 'col-12 col-md-6' : 'mb-3'}>
-                        <label className="form-label fw-semibold text-dark small">Form Title *</label>
+                      <div className="col-12 col-sm-6 col-lg-3">
+                        <label className="form-label fw-semibold text-dark small mb-1">Form Title *</label>
                         <input
                           type="text"
                           className="form-control form-control-sm"
@@ -1640,10 +1712,8 @@ export default function StageView() {
                           required
                         />
                       </div>
-                    </div>
-                    <div className="row g-2 mb-3">
-                      <div className={isStage8 ? 'col-12 col-sm-6' : 'col-6'}>
-                        <label className="form-label fw-semibold text-dark small text-nowrap">Batch No *</label>
+                      <div className="col-12 col-sm-6 col-lg-3">
+                        <label className="form-label fw-semibold text-dark small text-nowrap mb-1">Batch No *</label>
                         <input
                           type="text"
                           className="form-control form-control-sm font-mono"
@@ -1652,8 +1722,8 @@ export default function StageView() {
                           required
                         />
                       </div>
-                      <div className={isStage8 ? 'col-12 col-sm-6' : 'col-6'}>
-                        <label className="form-label fw-semibold text-dark small text-nowrap">Target Quantity *</label>
+                      <div className="col-12 col-sm-6 col-lg-3">
+                        <label className="form-label fw-semibold text-dark small text-nowrap mb-1">Target Quantity *</label>
                         <input
                           type="number"
                           min="1"
@@ -1664,6 +1734,21 @@ export default function StageView() {
                         />
                       </div>
                     </div>
+                    {isStage7 && (
+                      <Stage07FieldToggles
+                        statuses={editStage07FieldStatuses}
+                        onChange={(key, active) =>
+                          setEditStage07FieldStatuses((current) => ({ ...current, [key]: active }))
+                        }
+                        onToggleAll={(active) => {
+                          const next = {};
+                          STAGE_07_FIELDS.forEach(({ key }) => {
+                            next[key] = active;
+                          });
+                          setEditStage07FieldStatuses(next);
+                        }}
+                      />
+                    )}
                     {isStage8 && (
                       <Stage08FieldToggles
                         statuses={editStage08FieldStatuses}
@@ -1686,12 +1771,12 @@ export default function StageView() {
                         </div>
                       </div>
                     )}
-                    <div className={isStage8 ? 'row g-2 mb-3' : ''}>
-                      <div className={isStage8 ? 'col-12 col-md-6' : 'mb-3'}>
+                    <div className={(isStage7 || isStage8) ? 'row g-2 mb-3' : ''}>
+                      <div className={(isStage7 || isStage8) ? 'col-12 col-md-6' : 'mb-3'}>
                         <label className="form-label fw-semibold text-dark small">Description</label>
                         <textarea
                           className="form-control form-control-sm"
-                          rows={isStage8 ? 3 : 2}
+                          rows={(isStage7 || isStage8) ? 3 : 2}
                           value={editFormDescription}
                           onChange={(e) => setEditFormDescription(e.target.value)}
                           placeholder="Enter work order description..."
@@ -1724,7 +1809,7 @@ export default function StageView() {
               const viewDetailsContent = (
                 <div>
                   <div className="row g-3 mb-3 pb-3 border-bottom">
-                    <div className="col-12 col-md-6">
+                    <div className={hasPrintLayoutEditor ? 'col-12 col-md-6' : 'col-12 col-md-4'}>
                       <div className="py-1 h-100">
                         <span className="text-muted small d-block mb-1">Work ID:</span>
                         <span className="text-primary fw-semibold fs-6 d-inline-flex align-items-center gap-1">
@@ -1732,7 +1817,7 @@ export default function StageView() {
                         </span>
                       </div>
                     </div>
-                    <div className="col-12 col-md-6">
+                    <div className={hasPrintLayoutEditor ? 'col-12 col-md-6' : 'col-12 col-md-4'}>
                       <div className="py-1 h-100">
                         <span className="text-muted small d-block mb-1">Form Title:</span>
                         <span className="text-dark fs-6 fw-semibold d-block">{viewingForm.form_title}</span>
@@ -1741,7 +1826,7 @@ export default function StageView() {
                         )}
                       </div>
                     </div>
-                    <div className="col-12 col-md-6">
+                    <div className={hasPrintLayoutEditor ? 'col-12 col-md-6' : 'col-12 col-md-4'}>
                       <div className="py-1 h-100">
                         <span className="text-muted small d-block mb-1">Batch & Target:</span>
                         <span className="text-dark fs-6 fw-semibold">{viewingForm.batch_no || '-'}</span>
@@ -1753,7 +1838,7 @@ export default function StageView() {
                         )}
                       </div>
                     </div>
-                    <div className="col-12 col-md-6">
+                    <div className={hasPrintLayoutEditor ? 'col-12 col-md-6' : 'col-12 col-md-4'}>
                       <div className="py-1 h-100">
                         <span className="text-muted small d-block mb-1">Assign Status:</span>
                         {viewingForm.assigned_operator_id ? (
@@ -1772,10 +1857,7 @@ export default function StageView() {
                         )}
                       </div>
                     </div>
-                  </div>
-
-                  <div className="row g-3 mb-3 pb-3 border-bottom">
-                    <div className="col-12 col-md-6">
+                    <div className={hasPrintLayoutEditor ? 'col-12 col-md-6' : 'col-12 col-md-4'}>
                       <div className="py-1 h-100">
                         <span className="text-muted small d-block mb-1">
                           <i className="ti ti-user-plus me-1"></i>Created By
@@ -1788,7 +1870,7 @@ export default function StageView() {
                         </span>
                       </div>
                     </div>
-                    <div className="col-12 col-md-6">
+                    <div className={hasPrintLayoutEditor ? 'col-12 col-md-6' : 'col-12 col-md-4'}>
                       <div className="py-1 h-100">
                         <span className="text-muted small d-block mb-1">
                           <i className="ti ti-refresh me-1"></i>Last Updated By
@@ -1816,6 +1898,32 @@ export default function StageView() {
                     />
                   )}
 
+                  {isStage7 && (
+                    <div className="mb-3 pb-3 border-bottom">
+                      <h6 className="fw-bold text-dark mb-3">Test Parameter Field Status (Test1 – Test48)</h6>
+                      <div className="row g-2">
+                        {STAGE_07_FIELDS.map(({ key, label }) => {
+                          const isActive = viewingForm.print_config?.stage07FieldStatuses?.[key] ?? true;
+                          return (
+                            <div className="col-6 col-md-4 col-lg-3" key={key}>
+                              <div className="d-flex align-items-center justify-content-between gap-2 border rounded-2 px-3 py-2 bg-white h-100">
+                                <span className="small fw-normal text-dark">{label}</span>
+                                <span
+                                  className={`badge flex-shrink-0 ${isActive
+                                    ? 'bg-success-subtle text-success border border-success-subtle'
+                                    : 'bg-secondary-subtle text-secondary border'
+                                    }`}
+                                >
+                                  {isActive ? 'Active' : 'Inactive'}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {isStage8 && (
                     <div className="mb-3 pb-3 border-bottom">
                       <h6 className="fw-bold text-dark mb-3">PVC Seal Field Status</h6>
@@ -1823,13 +1931,13 @@ export default function StageView() {
                         {STAGE_08_FIELDS.map(({ key, label }) => {
                           const isActive = viewingForm.print_config?.stage08FieldStatuses?.[key] ?? true;
                           return (
-                            <div className="col-md-6" key={key}>
-                              <div className="d-flex align-items-center justify-content-between gap-3 border-bottom px-2 py-2">
+                            <div className="col-md-4" key={key}>
+                              <div className="d-flex align-items-center justify-content-between gap-2 border rounded-2 px-3 py-2 bg-white h-100">
                                 <span className="fs-6 fw-normal text-dark">{label}</span>
                                 <span
-                                  className={`badge fs-6 ${isActive
-                                      ? 'bg-success-subtle text-success border border-success-subtle'
-                                      : 'bg-secondary-subtle text-secondary border'
+                                  className={`badge fs-6 flex-shrink-0 ${isActive
+                                    ? 'bg-success-subtle text-success border border-success-subtle'
+                                    : 'bg-secondary-subtle text-secondary border'
                                     }`}
                                 >
                                   {isActive ? 'Active' : 'Inactive'}

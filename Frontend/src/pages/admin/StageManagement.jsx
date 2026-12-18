@@ -121,7 +121,6 @@ export default function StageManagement() {
   const isBodyPrintStage = viewingStage && (
     (viewingStage.stage_name && (viewingStage.stage_name.toLowerCase().includes('body print') || viewingStage.stage_name.toLowerCase().includes('inside print'))) ||
     Number(viewingStage.stage_number) === 4 ||
-    Number(viewingStage.stage_number) === 7 ||
     Number(viewingStage.stage_number) === 9
   );
 
@@ -387,7 +386,6 @@ export default function StageManagement() {
       const isBodyPrint =
         (viewingStage.stage_name && (viewingStage.stage_name.toLowerCase().includes('body print') || viewingStage.stage_name.toLowerCase().includes('inside print'))) ||
         Number(viewingStage.stage_number) === 4 ||
-        Number(viewingStage.stage_number) === 7 ||
         Number(viewingStage.stage_number) === 9;
 
       const printConfigPayload = isBodyPrint ? {
@@ -518,7 +516,6 @@ export default function StageManagement() {
       const isBodyPrint =
         (viewingStage?.stage_name && (viewingStage.stage_name.toLowerCase().includes('body print') || viewingStage.stage_name.toLowerCase().includes('inside print'))) ||
         Number(viewingStage?.stage_number) === 4 ||
-        Number(viewingStage?.stage_number) === 7 ||
         Number(viewingStage?.stage_number) === 9;
 
       const { actualPrintSourceUrl: staleSourceUrl, actualPrintFileType: staleFileType, ...restEditPrintConfig } = editingForm.print_config || {};
