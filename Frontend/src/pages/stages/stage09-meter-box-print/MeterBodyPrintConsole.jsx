@@ -363,6 +363,28 @@ export default function MeterBodyPrintConsole({
   const [activeTab, setActiveTab] = useState('branding'); // 'branding' | 'identity' | 'specs' | 'compliance'
   const [viewMode, setViewMode] = useState('actual_print'); // Always open in Actual Print mode
   const [activeField, setActiveField] = useState(null);
+  const [isMaximized, setIsMaximized] = useState(() => {
+    try {
+      return localStorage.getItem('zenmeter_stage09_is_maximized') === 'true';
+    } catch (_) {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('zenmeter_stage09_is_maximized', String(isMaximized));
+    } catch (_) {}
+  }, [isMaximized]);
+
+  useEffect(() => {
+    if (!isMaximized) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setIsMaximized(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMaximized]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -1902,14 +1924,71 @@ export default function MeterBodyPrintConsole({
     }
   };
 
-  // Validate combined operators' tests haven't reached Work ID target quantity before starting next test
-  const checkOperatorTargetLimitReached = () => {
+  // Validate combined operators' tests haven't reached Work ID target quantity before starting next test.
+  // When cached state shows target reached, re-fetch live Work ID & target so Supervisor updates take effect immediately.
+  const checkOperatorTargetLimitReached = async () => {
+    if (!isOperator) return null;
+
     const printedCount = (savedMeterRecords || []).filter(r => r.print === 'printed' || r.print === 'PRINTED').length;
     const effectiveBatchCount = typeof batchCompletedCount === 'number'
       ? batchCompletedCount
       : printedCount;
-    if (effectiveBatchCount >= targetQuantity) {
-      return `Batch Target Reached (${effectiveBatchCount} / ${targetQuantity} Meters completed for Work ID '${activeFormId}'). Cannot test meter #${effectiveBatchCount + 1}.`;
+
+    if (effectiveBatchCount < targetQuantity) {
+      return null;
+    }
+
+    let checkWorkId = activeFormId;
+    let checkTargetQty = targetQuantity;
+    let checkBatchCount = effectiveBatchCount;
+
+    try {
+      const formsRes = await stageManagementService.getForms({ stage_number: stageId });
+      const forms = Array.isArray(formsRes) ? formsRes : (formsRes?.forms || formsRes?.data || []);
+      if (Array.isArray(forms) && forms.length > 0) {
+        setWorkForms(forms);
+        const assignedForStage = forms.find(f =>
+          Boolean(f.assigned_operator_id) &&
+          f.status !== 'DE-ACTIVE' &&
+          f.status !== 'COMPLETED'
+        );
+        if (assignedForStage) {
+          const nextFormId = assignedForStage.form_id || assignedForStage.id;
+          checkTargetQty = Number(assignedForStage.target_quantity) || checkTargetQty;
+          if (nextFormId && nextFormId !== activeFormId) {
+            checkWorkId = nextFormId;
+            setActiveFormId(nextFormId);
+            setDbTargetQuantity(checkTargetQty);
+          }
+        }
+      }
+
+      if (checkWorkId && checkWorkId !== 'UNASSIGNED') {
+        const recRes = await stage09Service.getRecords(checkWorkId, {
+          stage_id: stageId,
+          operator_id: currentOperatorId,
+          role_type: 'OPERATOR'
+        });
+        if (recRes && recRes.success) {
+          if (Array.isArray(recRes.data)) setSavedMeterRecords(recRes.data);
+          const recPrinted = Array.isArray(recRes.data)
+            ? recRes.data.filter(r => r.print === 'printed' || r.print === 'PRINTED').length
+            : checkBatchCount;
+          syncProgressFromResponse(recRes, recPrinted);
+          if (typeof recRes.batch_completed_count === 'number') {
+            checkBatchCount = recRes.batch_completed_count;
+          }
+          if (typeof recRes.target_quantity === 'number' && recRes.target_quantity > 0) {
+            checkTargetQty = recRes.target_quantity;
+          }
+        }
+      }
+    } catch (_) {
+      // Fall back to cached counts if live refresh fails
+    }
+
+    if (checkBatchCount >= checkTargetQty) {
+      return `Work ID '${checkWorkId}' target reached (${checkBatchCount} / ${checkTargetQty} Meters). Cannot print. Please check with your Supervisor.`;
     }
     return null;
   };
@@ -1998,7 +2077,7 @@ export default function MeterBodyPrintConsole({
       return { success: false, reason: 'no_work_order' };
     }
 
-    const targetLimitError = checkOperatorTargetLimitReached();
+    const targetLimitError = await checkOperatorTargetLimitReached();
     if (targetLimitError) {
       setReadMeterStatusMsg(null);
       setLastReadMeterData(null);
@@ -2006,7 +2085,7 @@ export default function MeterBodyPrintConsole({
         { id: Date.now(), time: new Date().toLocaleTimeString(), msg: `BLOCKED: ${targetLimitError}`, status: 'ERROR' },
         ...prev
       ]);
-      if (!silentAlerts) showErrorAlert('Batch Target Completed', targetLimitError);
+      if (!silentAlerts) showErrorAlert('Work ID Target Reached', targetLimitError);
       return { success: false, reason: 'target_reached' };
     }
 
@@ -3363,13 +3442,13 @@ export default function MeterBodyPrintConsole({
       return false;
     }
 
-    const targetLimitError = checkOperatorTargetLimitReached();
+    const targetLimitError = await checkOperatorTargetLimitReached();
     if (targetLimitError) {
       setPrintLogs(prev => [
         { id: Date.now(), time: new Date().toLocaleTimeString(), msg: `BLOCKED: ${targetLimitError}`, status: 'ERROR' },
         ...prev
       ]);
-      if (!silentAlerts) showErrorAlert('Batch Target Reached', targetLimitError);
+      if (!silentAlerts) showErrorAlert('Work ID Target Reached', targetLimitError);
       return false;
     }
 
@@ -4226,12 +4305,26 @@ export default function MeterBodyPrintConsole({
         </div>
       </div> */}
 
+      <div
+        className={isMaximized ? 'p-3' : ''}
+        style={
+          isMaximized
+            ? {
+                position: 'fixed',
+                inset: 0,
+                zIndex: 1045,
+                overflowY: 'auto',
+                backgroundColor: '#f8fafc'
+              }
+            : undefined
+        }
+      >
       {/* Work ID Switcher Ribbon & Port Connectivity Header Bar */}
       <div className="card shadow-2xs border-0 mb-4 bg-white">
         <div className="card-body py-2 px-3">
-          <div className="row align-items-center g-2">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
             {/* Active Work ID Info */}
-            <div className="col-xxl-4 col-12">
+            <div className="flex-grow-1" style={{ minWidth: 0 }}>
               {!activeWorkForm || !activeWorkForm.assigned_operator_id ? (
                 <div className="text-secondary small fst-italic d-flex align-items-center gap-1.5 py-1">
                   <i className="ti ti-info-circle text-warning fs-5"></i>
@@ -4279,8 +4372,22 @@ export default function MeterBodyPrintConsole({
               )}
             </div>
 
+            {/* Right-aligned Maximize / Minimize Button above PCB Port */}
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary fw-semibold text-nowrap d-inline-flex align-items-center gap-1 flex-shrink-0"
+              style={{ padding: '2px 8px', fontSize: '11px', height: '24px' }}
+              onClick={() => setIsMaximized(prev => !prev)}
+              title={isMaximized ? 'Exit Fullscreen (Esc)' : 'Maximize'}
+            >
+              <i className={`ti ${isMaximized ? 'ti-arrows-minimize' : 'ti-arrows-maximize'}`} style={{ fontSize: '12px' }}></i>
+              <span>{isMaximized ? 'Minimize' : 'Maximize'}</span>
+            </button>
+          </div>
+
+          <div className="row align-items-center g-2">
             {/* Ports Group: Optical Port, Laser Port, PCB Port */}
-            <div className="col-xxl-8 col-12">
+            <div className="col-12">
               <div className="row g-2">
                 {/* Optical Port Card */}
                 <div className="col-md-4 col-sm-6 col-12">
@@ -5453,6 +5560,7 @@ export default function MeterBodyPrintConsole({
           </div>
         </div>
       )}
+      </div>
 
       {/* Create Work Order Modal */}
       <Modal

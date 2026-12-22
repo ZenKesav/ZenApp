@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { showErrorAlert, showSuccessAlert, showConfirmAlert } from '../../../utils/swal';
 import { stage10Service } from '../../../services/stages/stage10.service';
+import { MaximizeToggleButton } from '../../common/hardware/StageMaximizeWrapper';
 
 /**
  * Parses a carton/meter code like "ZEN001" into { prefix: "ZEN", numStr: "001", num: 1, padLen: 3 }
@@ -29,7 +30,9 @@ export default function CartonBoxRangeConsole({
   activeWorkForm,
   operatorDisplay = 'OPERATOR-10',
   printPortConnected = false,
-  onCompletedCountUpdate
+  onCompletedCountUpdate,
+  isMaximized = false,
+  onToggleMaximize
 }) {
   const savedStateRef = useRef(null);
   if (savedStateRef.current === null) {
@@ -264,6 +267,9 @@ export default function CartonBoxRangeConsole({
               Carton Box Print Configuration
             </h6>
           </div>
+          {onToggleMaximize && (
+            <MaximizeToggleButton isMaximized={isMaximized} onToggle={onToggleMaximize} />
+          )}
         </div>
 
         <div className="card-body p-3.5">

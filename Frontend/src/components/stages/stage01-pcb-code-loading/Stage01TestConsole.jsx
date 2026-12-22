@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { stage01Service } from '../../../services/stages/stage01.service';
 import Stage01LcdTab from './Stage01LcdTab';
+import { MaximizeToggleButton } from '../../common/hardware/StageMaximizeWrapper';
 import {
   STAGE01_STEPS,
   POSITION_ROWS,
@@ -24,7 +25,7 @@ const getCellStyle = (value) => {
   return { color: '#15803d', fontWeight: 600 };
 };
 
-export default function Stage01TestConsole() {
+export default function Stage01TestConsole({ isMaximized = false, onToggleMaximize }) {
   const [activeTab, setActiveTab] = useState('Test');
   const [acOn, setAcOn] = useState(true);
   const [stationData, setStationData] = useState(INITIAL_STATION_DATA);
@@ -304,6 +305,9 @@ export default function Stage01TestConsole() {
         </div>
 
         <div className="d-flex align-items-center gap-1">
+          {onToggleMaximize && (
+            <MaximizeToggleButton isMaximized={isMaximized} onToggle={onToggleMaximize} />
+          )}
           <button
             type="button"
             className="btn btn-sm btn-outline-primary py-0 px-2"

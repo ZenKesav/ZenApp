@@ -7,6 +7,7 @@ import unifiedHardwarePortManager, { extractComKey } from '../../../services/com
 import webSerialService from '../../../services/common/webSerialService';
 import hardwarePortLockService from '../../../services/common/hardwarePortLockService';
 import { showErrorAlert } from '../../../utils/swal';
+import { shouldHideStageProductionMetrics } from '../../../utils/permissionUtils';
 
 const isAllowedOpticalPort = (portValue) => {
   if (!portValue) return false;
@@ -19,13 +20,14 @@ const isAllowedOpticalPort = (portValue) => {
 /**
  * Shared Active Work Order ribbon banner + Optical Port widget & settings modal.
  */
-export default function StageWorkOrderOpticalBanner({ stageNumber, getRecords }) {
+export default function StageWorkOrderOpticalBanner({ stageNumber, getRecords, rightExtra = null }) {
   const paddedStage = String(stageNumber).padStart(2, '0');
   const stageName = `Stage ${stageNumber}`;
   const fallbackFormId = `WORK-STG${stageNumber}-001`;
 
   const auth = useAuth?.() || {};
   const currentUser = auth.user;
+  const hideProductionMetrics = shouldHideStageProductionMetrics(currentUser);
   const currentOperatorId = currentUser?.employee_id || currentUser?.id || `OPERATOR-${paddedStage}`;
 
   const [activeWorkForm, setActiveWorkForm] = useState(null);
@@ -409,39 +411,46 @@ export default function StageWorkOrderOpticalBanner({ stageNumber, getRecords })
                     <strong className="me-1">Batch:</strong>
                     <span className="text-dark fw-bold">{activeWorkForm.batch_no || 'BATCH-2026-01'}</span>
                   </span>
-                  <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
-                  <span>
-                    <strong className="me-1">Target:</strong>
-                    <span className="text-dark fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.target_quantity || 500}</span>
-                  </span>
-                  <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
-                  <span>
-                    <strong className="me-1">Completed:</strong>
-                    <span className="text-success fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{completedCount}</span>
-                  </span>
-                  <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
-                  <span>
-                    <strong className="me-1">Remaining:</strong>
-                    <span className="fw-bold" style={{ color: '#ea580c', fontWeight: 800, fontSize: '1.15em' }}>
-                      {Math.max(0, Number(activeWorkForm.target_quantity || 500) - Number(completedCount || 0))}
-                    </span>
-                  </span>
+                  {!hideProductionMetrics && (
+                    <>
+                      <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
+                      <span>
+                        <strong className="me-1">Target:</strong>
+                        <span className="text-dark fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.target_quantity || 500}</span>
+                      </span>
+                      <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
+                      <span>
+                        <strong className="me-1">Completed:</strong>
+                        <span className="text-success fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{completedCount}</span>
+                      </span>
+                      <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
+                      <span>
+                        <strong className="me-1">Remaining:</strong>
+                        <span className="fw-bold" style={{ color: '#ea580c', fontWeight: 800, fontSize: '1.15em' }}>
+                          {Math.max(0, Number(activeWorkForm.target_quantity || 500) - Number(completedCount || 0))}
+                        </span>
+                      </span>
+                    </>
+                  )}
                 </div>
               )}
             </div>
 
-            {/* Right: Optical Port Widget Card */}
-            <HardwarePortHeaderWidget
-              icon="ti-usb"
-              title="Optical Port"
-              connected={opticalPortStatus.connected}
-              checking={opticalPortStatus.checking}
-              portName={opticalPortStatus.friendlyName || selectedOpticalPort}
-              onOpenSettings={() => {
-                setShowPortSettings(true);
-                refreshHardwarePortOptions();
-              }}
-            />
+            {/* Right: Optical Port Widget Card + Optional Action */}
+            <div className="d-flex align-items-center gap-2 flex-wrap">
+              <HardwarePortHeaderWidget
+                icon="ti-usb"
+                title="Optical Port"
+                connected={opticalPortStatus.connected}
+                checking={opticalPortStatus.checking}
+                portName={opticalPortStatus.friendlyName || selectedOpticalPort}
+                onOpenSettings={() => {
+                  setShowPortSettings(true);
+                  refreshHardwarePortOptions();
+                }}
+              />
+              {rightExtra}
+            </div>
           </div>
         </div>
       </div>

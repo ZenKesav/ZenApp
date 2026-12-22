@@ -4,7 +4,7 @@ import { supervisorTestService, stageManagementService, stage09Service, jigServi
 import { SkeletonTable, Pagination, TableFilterBar, TableFilterSelect, TableStatusSelect } from '../../components/CommonComponents';
 import { useAuth } from '../../app/store';
 import { showSuccessAlert, showErrorAlert, showConfirmAlert } from '../../utils/swal';
-import { getUserAssignedStages, isFullAccessUser, formatStageDisplay } from '../../utils/stageUtils';
+import { getUserAssignedStages, isFullAccessUser, formatStageDisplay, isStageActive } from '../../utils/stageUtils';
 import QcVerdictModal from '../../components/qc/modals/QcVerdictModal';
 
 export default function SupervisorTest() {
@@ -19,7 +19,34 @@ export default function SupervisorTest() {
 
   const isFullAccess = isFullAccessUser(user);
   const assignedStages = getUserAssignedStages(user);
-  const assignedStageNumbers = assignedStages.map(s => String(s.id));
+  const [dbStages, setDbStages] = useState(null);
+
+  useEffect(() => {
+    stageManagementService.getStages()
+      .then(res => {
+        const list = Array.isArray(res) ? res : (res?.stages || res?.data || []);
+        setDbStages(list);
+      })
+      .catch(() => setDbStages([]));
+  }, []);
+
+  const visibleStages = React.useMemo(() => {
+    if (Array.isArray(dbStages) && dbStages.length > 0) {
+      const activeStageNumSet = new Set(
+        dbStages.filter(isStageActive).map(s => Number(s.stage_number || s.id))
+      );
+      return assignedStages.filter(stg => activeStageNumSet.has(Number(stg.id)));
+    }
+    if (Array.isArray(user?.assignedStagesList) && user.assignedStagesList.length > 0) {
+      const activeStageNumSet = new Set(
+        user.assignedStagesList.filter(isStageActive).map(s => Number(s.stage_number || s.id))
+      );
+      return assignedStages.filter(stg => activeStageNumSet.has(Number(stg.id)));
+    }
+    return assignedStages;
+  }, [assignedStages, dbStages, user?.assignedStagesList]);
+
+  const assignedStageNumbers = visibleStages.map(s => String(s.id));
 
   const [tests, setTests] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -30,12 +57,21 @@ export default function SupervisorTest() {
   const [stageFilter, setStageFilter] = useState(() => {
     try {
       const saved = localStorage.getItem(stageStorageKey);
-      if (saved && assignedStages.some(s => String(s.id) === String(saved))) {
+      if (saved && visibleStages.some(s => String(s.id) === String(saved))) {
         return String(saved);
       }
     } catch (e) { }
-    return assignedStages.length > 0 ? String(assignedStages[0].id) : '';
+    return visibleStages.length > 0 ? String(visibleStages[0].id) : '';
   });
+
+  useEffect(() => {
+    if (visibleStages.length === 0) return;
+    if (!visibleStages.some(s => String(s.id) === String(stageFilter))) {
+      const firstId = String(visibleStages[0].id);
+      setStageFilter(firstId);
+      try { localStorage.setItem(stageStorageKey, firstId); } catch (e) { }
+    }
+  }, [visibleStages, stageFilter, stageStorageKey]);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -285,7 +321,7 @@ export default function SupervisorTest() {
             iconColorClass="text-primary"
             title="Filter by Stage"
           >
-            {assignedStages.map(stg => (
+            {visibleStages.map(stg => (
               <option key={stg.id} value={String(stg.id)}>
                 Stage {stg.id}: {stg.name}
               </option>

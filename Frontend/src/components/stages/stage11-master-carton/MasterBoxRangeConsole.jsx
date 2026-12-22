@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import Modal from '../../common/Modal/Modal';
 import { showErrorAlert, showSuccessAlert, showConfirmAlert } from '../../../utils/swal';
 import { stage11Service } from '../../../services/stages/stage11.service';
+import { MaximizeToggleButton } from '../../common/hardware/StageMaximizeWrapper';
 
 /**
  * Parses a carton code like "ZEN100" into { prefix: "ZEN", numStr: "100", num: 100, padLen: 3 }
@@ -33,7 +34,9 @@ export default function MasterBoxRangeConsole({
   activeWorkForm,
   operatorDisplay = 'OPERATOR-11',
   printPortConnected = false,
-  onCompletedCountUpdate
+  onCompletedCountUpdate,
+  isMaximized = false,
+  onToggleMaximize
 }) {
   // Load persisted console state from localStorage so page reload does not lose created table
   const savedStateRef = useRef(null);
@@ -708,6 +711,9 @@ export default function MasterBoxRangeConsole({
             </h6>
           </div>
           <div className="d-flex align-items-center gap-2 flex-wrap">
+            {onToggleMaximize && (
+              <MaximizeToggleButton isMaximized={isMaximized} onToggle={onToggleMaximize} />
+            )}
           </div>
         </div>
 

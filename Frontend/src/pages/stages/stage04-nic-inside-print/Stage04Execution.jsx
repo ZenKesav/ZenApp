@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams, useParams, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../app/store';
 import { saveStageForUser, isStageActive } from '../../../utils/stageUtils';
+import { shouldHideStageProductionMetrics } from '../../../utils/permissionUtils';
 import { jigService, stageManagementService, supervisorTestService, qcTestService } from '../../../services/apiServices';
 import { showWarningAlert, showErrorAlert, showSuccessAlert } from '../../../utils/swal';
 import { Modal } from '../../../components/CommonComponents';
@@ -246,6 +247,7 @@ function ComPortSettingsPanel({ title, config, onChange, onClose, commChannelCon
 export default function StageExecution({ isDemo: propIsDemo, stageId: propStageId }) {
   const navigate = useNavigate();
   const { user, setSelectedStageId } = useAuth();
+  const hideProductionMetrics = shouldHideStageProductionMetrics(user);
   const { stageId: paramStageId } = useParams();
   const [searchParams] = useSearchParams();
   const location = useLocation();
@@ -310,6 +312,28 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
   const [activeWorkForm, setActiveWorkForm] = useState(null);
   const [operatorWorkForms, setOperatorWorkForms] = useState([]);
   const [isActualPrintModalOpen, setIsActualPrintModalOpen] = useState(false);
+  const [isTelemetryMaximized, setIsTelemetryMaximized] = useState(() => {
+    try {
+      return localStorage.getItem('zenmeter_stage04_is_maximized') === 'true';
+    } catch (_) {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('zenmeter_stage04_is_maximized', String(isTelemetryMaximized));
+    } catch (_) {}
+  }, [isTelemetryMaximized]);
+
+  useEffect(() => {
+    if (!isTelemetryMaximized) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setIsTelemetryMaximized(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isTelemetryMaximized]);
 
   const loadActiveWorkForm = async () => {
     try {
@@ -2289,6 +2313,20 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
 
   return (
     <>
+      <div
+        className={isTelemetryMaximized ? 'p-3' : ''}
+        style={
+          isTelemetryMaximized
+            ? {
+                position: 'fixed',
+                inset: 0,
+                zIndex: 1045,
+                overflowY: 'auto',
+                backgroundColor: '#f8fafc'
+              }
+            : undefined
+        }
+      >
       {/* Work ID Switcher Ribbon & Port Connectivity Header Bar */}
       <div className="card shadow-2xs border-0 mb-3 bg-white">
         <div className="card-body py-2 px-3">
@@ -2323,21 +2361,25 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
                         </span>
                       </>
                     )}
-                    <span className="text-muted">|</span>
-                    <span className="text-nowrap">
-                      <strong>Target:</strong> <span className="text-dark fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.target_quantity || 0}</span>
-                    </span>
-                    <span className="text-muted">|</span>
-                    <span className="text-nowrap">
-                      <strong>Completed:</strong> <span className="text-success fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.completed_quantity || 0}</span>
-                    </span>
-                    <span className="text-muted">|</span>
-                    <span className="text-nowrap">
-                      <strong>Remaining:</strong>{' '}
-                      <span className="fw-bold" style={{ color: '#ea580c', fontWeight: 800, fontSize: '1.15em' }}>
-                        {Math.max(0, Number(activeWorkForm.target_quantity || 0) - Number(activeWorkForm.completed_quantity || 0))}
-                      </span>
-                    </span>
+                    {!hideProductionMetrics && (
+                      <>
+                        <span className="text-muted">|</span>
+                        <span className="text-nowrap">
+                          <strong>Target:</strong> <span className="text-dark fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.target_quantity || 0}</span>
+                        </span>
+                        <span className="text-muted">|</span>
+                        <span className="text-nowrap">
+                          <strong>Completed:</strong> <span className="text-success fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.completed_quantity || 0}</span>
+                        </span>
+                        <span className="text-muted">|</span>
+                        <span className="text-nowrap">
+                          <strong>Remaining:</strong>{' '}
+                          <span className="fw-bold" style={{ color: '#ea580c', fontWeight: 800, fontSize: '1.15em' }}>
+                            {Math.max(0, Number(activeWorkForm.target_quantity || 0) - Number(activeWorkForm.completed_quantity || 0))}
+                          </span>
+                        </span>
+                      </>
+                    )}
                   </div>
 
                   {operatorWorkForms && operatorWorkForms.length > 1 && (
@@ -2549,11 +2591,21 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
       {/* Active Work Order / Work ID Card assigned by Admin/Supervisor */}
       {/* 8-Channel Telemetry Grid */}
       <div className="mb-1">
-        <div className="d-flex justify-content-between align-items-center mb-2">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
           <h4 className="fs-6 fw-bold mb-0 text-dark d-flex align-items-center gap-2">
             <i className="ti ti-layout-grid text-primary"></i>
             <span>8-Channel Hardware Telemetry Output</span>
           </h4>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary fw-semibold d-inline-flex align-items-center gap-1"
+            style={{ padding: '2px 8px', fontSize: '11px', height: '24px' }}
+            onClick={() => setIsTelemetryMaximized(prev => !prev)}
+            title={isTelemetryMaximized ? 'Exit Fullscreen (Esc)' : 'Maximize'}
+          >
+            <i className={`ti ${isTelemetryMaximized ? 'ti-arrows-minimize' : 'ti-arrows-maximize'}`} style={{ fontSize: '12px' }}></i>
+            <span>{isTelemetryMaximized ? 'Minimize' : 'Maximize'}</span>
+          </button>
         </div>
 
         {/* Row 1: Channels 1, 2, 3, 4 */}
@@ -2771,6 +2823,7 @@ export default function StageExecution({ isDemo: propIsDemo, stageId: propStageI
             </button>
           </div>
         </div>
+      </div>
       </div>
 
       {/* NIC QR Code Printable & Scanner Validation Modal */}

@@ -2306,6 +2306,13 @@ class DlmsOpticalService {
       }
     }
 
+    await this.assertWorkFormTargetNotReached({
+      work_id: effectiveWorkId,
+      stage_id,
+      operator_id,
+      user_role
+    });
+
     addLog(`Initiating Laser Print command for Meter S/N: ${cleanSerial || 'LATEST'} (Work ID: ${effectiveWorkId})...`, 'INFO');
 
     // 1. Communicate with Laser Machine Serial Port (meter_serial, imei_no, nic_sr_no, mm_yyyy)
@@ -2347,6 +2354,17 @@ class DlmsOpticalService {
       const userMeta = await this.resolveUserMeta(cleanOperator, user_role, operator_name, client);
       const cleanOperatorName = sanitizeDbText(userMeta.operator_name);
       const cleanUserRole = userMeta.user_role || 'OPERATOR';
+
+      await this.assertWorkFormTargetNotReached({
+        work_id: effectiveWorkId,
+        stage_id: resolvedStageId,
+        operator_id: cleanOperator,
+        user_role: cleanUserRole,
+        raw_role: user_role,
+        dbClient: client,
+        lockWorkForm: true
+      });
+
       let targetRecord = null;
 
       if (id) {
@@ -2660,7 +2678,7 @@ class DlmsOpticalService {
     const progress = await this.getWorkFormOperatorProgress(work_id, operator_id, runner, lockWorkForm, stage_id);
 
     if (effectiveRole === 'OPERATOR' && !isAdminRole && progress.batchCompletedCount >= progress.targetQuantity) {
-      const msg = `Batch Target Reached (${progress.batchCompletedCount} / ${progress.targetQuantity} Meters completed for Work ID '${work_id}'). Cannot test meter #${progress.batchCompletedCount + 1}.`;
+      const msg = `Work ID '${work_id}' target reached (${progress.batchCompletedCount} / ${progress.targetQuantity} Meters). Cannot print meter #${progress.batchCompletedCount + 1}. Please check with your Supervisor.`;
       const err = new Error(msg);
       err.isTargetLimitError = true;
       err.statusCode = 400;

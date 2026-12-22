@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { stage06Service } from '../../../services/stages/stage06.service';
+import { MaximizeToggleButton } from '../../common/hardware/StageMaximizeWrapper';
 import {
   STAGE06_PARAMETERS,
   createInitialStage06Rows,
@@ -37,7 +38,7 @@ const getCellStyle = (value, isNumeric, isSelected) => {
   return { color: '#1e293b' };
 };
 
-export default function Stage06CalibrationConsole() {
+export default function Stage06CalibrationConsole({ isMaximized = false, onToggleMaximize }) {
   const [activeTab, setActiveTab] = useState('Test');
   const [rows, setRows] = useState(() => createInitialStage06Rows());
   const [selectedRowId, setSelectedRowId] = useState(null);
@@ -231,6 +232,9 @@ export default function Stage06CalibrationConsole() {
           >
             {savingDb ? 'Saving...' : 'Save DB'}
           </button>
+          {onToggleMaximize && (
+            <MaximizeToggleButton isMaximized={isMaximized} onToggle={onToggleMaximize} />
+          )}
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary py-0 px-2"

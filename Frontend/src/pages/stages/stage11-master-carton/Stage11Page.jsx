@@ -4,11 +4,16 @@ import { useStage11MasterCarton } from '../../../hooks/stages/useStage11MasterCa
 import { stageManagementService } from '../../../services/apiServices';
 import HardwarePortHeaderWidget from '../../../components/common/hardware/HardwarePortHeaderWidget';
 import HardwarePortModal from '../../../components/common/hardware/HardwarePortModal';
+import {
+  useStageMaximize,
+  StageMaximizeContainer
+} from '../../../components/common/hardware/StageMaximizeWrapper';
 import MasterBoxRangeConsole from '../../../components/stages/stage11-master-carton/MasterBoxRangeConsole';
 import unifiedHardwarePortManager, { extractComKey } from '../../../services/common/unifiedHardwarePortManager';
 import webSerialService from '../../../services/common/webSerialService';
 import hardwarePortLockService from '../../../services/common/hardwarePortLockService';
 import { showErrorAlert } from '../../../utils/swal';
+import { shouldHideStageProductionMetrics } from '../../../utils/permissionUtils';
 
 const isAllowedPrintPort = (portValue) => {
   if (!portValue) return false;
@@ -20,7 +25,9 @@ const isAllowedPrintPort = (portValue) => {
 
 export default function Stage11Page() {
   const auth = useAuth?.() || {};
+  const { isMaximized, toggleMaximize } = useStageMaximize(11);
   const currentUser = auth.user;
+  const hideProductionMetrics = shouldHideStageProductionMetrics(currentUser);
   const currentOperatorId = currentUser?.employee_id || currentUser?.id || 'OPERATOR-11';
 
   const {
@@ -390,7 +397,8 @@ export default function Stage11Page() {
   };
 
   return (
-    <div className="container-fluid px-0 pb-4">
+    <>
+    <StageMaximizeContainer isMaximized={isMaximized}>
       {/* 1. Active Work Order Ribbon Banner with Print Port (Image 1 Style - Print Port) */}
       <div className="card shadow-2xs border-0 mb-4 bg-white">
         <div className="card-body py-2.5 px-3.5">
@@ -423,23 +431,27 @@ export default function Stage11Page() {
                       </span>
                     </>
                   )}
-                  <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
-                  <span>
-                    <strong className="me-1">Target:</strong>
-                    <span className="text-dark fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.target_quantity || 500}</span>
-                  </span>
-                  <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
-                  <span>
-                    <strong className="me-1">Completed:</strong>
-                    <span className="text-success fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{completedCount}</span>
-                  </span>
-                  <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
-                  <span>
-                    <strong className="me-1">Remaining:</strong>
-                    <span className="fw-bold" style={{ color: '#ea580c', fontWeight: 800, fontSize: '1.15em' }}>
-                      {Math.max(0, Number(activeWorkForm.target_quantity || 500) - Number(completedCount || 0))}
-                    </span>
-                  </span>
+                  {!hideProductionMetrics && (
+                    <>
+                      <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
+                      <span>
+                        <strong className="me-1">Target:</strong>
+                        <span className="text-dark fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{activeWorkForm.target_quantity || 500}</span>
+                      </span>
+                      <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
+                      <span>
+                        <strong className="me-1">Completed:</strong>
+                        <span className="text-success fw-bold" style={{ fontWeight: 800, fontSize: '1.15em' }}>{completedCount}</span>
+                      </span>
+                      <span className="text-muted mx-2" style={{ margin: '0 10px' }}>|</span>
+                      <span>
+                        <strong className="me-1">Remaining:</strong>
+                        <span className="fw-bold" style={{ color: '#ea580c', fontWeight: 800, fontSize: '1.15em' }}>
+                          {Math.max(0, Number(activeWorkForm.target_quantity || 500) - Number(completedCount || 0))}
+                        </span>
+                      </span>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -466,7 +478,10 @@ export default function Stage11Page() {
         operatorDisplay={currentUser?.name ? `${currentUser.name} (${currentOperatorId})` : (currentUser?.employee_name || 'Kesavan D (ZMRD1008)')}
         printPortConnected={printPortStatus.connected}
         onCompletedCountUpdate={setCompletedCount}
+        isMaximized={isMaximized}
+        onToggleMaximize={toggleMaximize}
       />
+    </StageMaximizeContainer>
 
       {/* Modal Popup: Print Port COM Settings */}
       <HardwarePortModal
@@ -487,6 +502,6 @@ export default function Stage11Page() {
         config={printSerialConfig}
         onChangeConfig={(newCfg) => setPrintSerialConfig(newCfg)}
       />
-    </div>
+    </>
   );
 }

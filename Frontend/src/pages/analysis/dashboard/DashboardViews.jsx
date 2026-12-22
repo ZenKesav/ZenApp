@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { productionService, assignmentService, qcService, reportService, operatorService } from '../../../services/apiServices';
+import { productionService, assignmentService, reportService, operatorService } from '../../../services/apiServices';
 import StatusBadge from '../../../components/common/StatusBadge/StatusBadge';
 import { SkeletonCard, SkeletonTable, Pagination } from '../../../components/CommonComponents';
 
@@ -29,10 +29,10 @@ import {
   OperatorStageDistributionChart,
   Stage4AreaOverviewChart,
   Stage8AreaOverviewChart,
-  Stage9AreaOverviewChart
+  Stage9AreaOverviewChart,
+  ProductionAreaOverviewChart
 } from '../../../components/analysis/charts/OperatorAnalyticsChart';
 import { useAuth } from '../../../app/store';
-import { getUserAssignedStages } from '../../../utils/stageUtils';
 
 export function AdminDashboardView() {
   const [data, setData] = useState(null);
@@ -269,129 +269,235 @@ export function AdminDashboardView() {
   );
 }
 
-export function SupervisorDashboardView() {
-  const { user } = useAuth();
-  const [data, setData] = useState(null);
-  const [assignments, setAssignments] = useState([]);
+function MinimalAnalyticsDashboardView() {
+  const { user, selectedStageId } = useAuth();
+  const [analytics, setAnalytics] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [assignPage, setAssignPage] = useState(1);
-  const [assignPageSize, setAssignPageSize] = useState(10);
+  const [timeframe, setTimeframe] = useState('day');
+
+  const selectedStage = selectedStageId && selectedStageId !== 'all'
+    ? String(selectedStageId)
+    : (user?.stage_id ? String(user.stage_id) : 'ALL');
 
   useEffect(() => {
-    Promise.all([
-      productionService.getOverview(),
-      assignmentService.getAssignments()
-    ]).then(([prod, assign]) => {
-      setData(prod);
-      let rawAssignments = assign.assignments || [];
-      // Filter assignments to supervisor's assigned stages if supervisor
-      const normRole = (user?.role || '').toUpperCase();
-      if (normRole.includes('SUPERVISOR') && !normRole.includes('ADMIN')) {
-        const assigned = getUserAssignedStages(user);
-        const assignedIds = new Set(assigned.map(s => Number(s.id || s.stage_number)));
-        if (assignedIds.size > 0) {
-          rawAssignments = rawAssignments.filter(a => {
-            const sid = Number(a.stage_id || a.stage_number);
-            return !sid || assignedIds.has(sid);
-          });
-        }
-      }
-      setAssignments(rawAssignments);
-      setLoading(false);
-    }).catch(err => {
-      console.error(err);
-      setLoading(false);
-    });
-  }, [user]);
+    operatorService.getAnalytics({
+      employee_id: 'ALL',
+      timeframe,
+      shift_name: 'ALL',
+      stage_id: selectedStage
+    })
+      .then(res => {
+        const payload = res?.data || res;
+        setAnalytics(payload);
+        setLoading(false);
+      })
+      .catch(err => {
+        console.error('Failed to fetch supervisor analytics:', err);
+        setLoading(false);
+      });
+  }, [timeframe, selectedStage]);
 
   if (loading) return <DashboardSkeleton cards={4} columns={6} />;
 
+  const summary = analytics?.summary || {};
+  const activeStageNum = Number(selectedStage !== 'ALL' ? selectedStage : 0);
+  const isStage4Dashboard = activeStageNum === 4;
+  const isStage8Dashboard = activeStageNum === 8;
+  const isStage9Dashboard = activeStageNum === 9;
+
+  const renderKpiCards = () => {
+    if (isStage4Dashboard) {
+      const s4 = summary.stage4 || {};
+      const totalCycles = s4.totalCycles ?? 0;
+      const totalChannels = s4.totalChannels ?? 0;
+      const passedChannels = s4.passedChannels ?? 0;
+      const failedChannels = s4.failedChannels ?? 0;
+      const printedCount = s4.printedCount ?? 0;
+      const qrValidatedCount = s4.qrValidatedCount ?? 0;
+      const s4Cards = [
+        { title: 'Total Cycle Count', value: totalCycles, sub: `${timeframe.toUpperCase()} cycles`, icon: 'ti ti-repeat', bg: 'bg-primary-subtle', text: 'text-primary', border: 'border-primary-subtle' },
+        { title: 'Total Channel Count', value: totalChannels, sub: `${totalCycles} test cycles`, icon: 'ti ti-layout-grid', bg: 'bg-info-subtle', text: 'text-info', border: 'border-info-subtle' },
+        { title: 'Pass Count', value: passedChannels, sub: `${totalChannels > 0 ? ((passedChannels / totalChannels) * 100).toFixed(1) : '100'}% pass rate`, icon: 'ti ti-circle-check', bg: 'bg-success-subtle', text: 'text-success', border: 'border-success-subtle' },
+        { title: 'Channel Failed Count', value: failedChannels, sub: 'Failed / rejected', icon: 'ti ti-alert-circle', bg: 'bg-danger-subtle', text: 'text-danger', border: 'border-danger-subtle' },
+        { title: 'Printed Count', value: printedCount, sub: `of ${totalChannels} channels`, icon: 'ti ti-printer', bg: 'bg-warning-subtle', text: 'text-warning-emphasis', border: 'border-warning-subtle' },
+        { title: 'QR Validate Count', value: qrValidatedCount, sub: `of ${totalChannels} channels`, icon: 'ti ti-qrcode', bg: 'bg-primary-subtle', text: 'text-primary', border: 'border-primary-subtle' }
+      ];
+      return (
+        <div className="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-2.5 mb-4">
+          {s4Cards.map((card, i) => (
+            <div className="col" key={i}>
+              <div className="card p-3 bg-white shadow-xs rounded-4 h-100 border glass-card">
+                <div className="d-flex align-items-center justify-content-between gap-2 h-100">
+                  <div>
+                    <div className="text-muted fw-semibold mb-1" style={{ fontSize: '11.5px', lineHeight: '1.25' }}>{card.title}</div>
+                    <div className="fw-bold fs-4 text-dark font-mono lh-1">{card.value}</div>
+                    <div className={`${card.text} fw-medium mt-1.5`} style={{ fontSize: '11px', lineHeight: '1.2' }}>{card.sub}</div>
+                  </div>
+                  <div className={`${card.bg} ${card.text} border ${card.border} rounded-3 d-flex align-items-center justify-content-center flex-shrink-0`} style={{ width: '36px', height: '36px' }}>
+                    <i className={`${card.icon}`} style={{ fontSize: '18px' }}></i>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (isStage8Dashboard) {
+      const s8 = summary.stage8 || {};
+      const totalCount = s8.totalCount ?? summary.totalExecutions ?? 0;
+      const passCount = s8.passCount ?? summary.passedCount ?? 0;
+      const failCount = s8.failCount ?? summary.failedCount ?? 0;
+      const duplicateCount = s8.duplicateCount ?? summary.duplicateCount ?? 0;
+      const passRate = totalCount > 0 ? ((passCount / totalCount) * 100).toFixed(1) : '100.0';
+      const s8Cards = [
+        { title: 'Total Count', value: totalCount, sub: `${timeframe.toUpperCase()} scans`, icon: 'ti ti-sum', bg: 'bg-primary-subtle', text: 'text-primary', border: 'border-primary-subtle' },
+        { title: 'Pass Count', value: passCount, sub: `${passRate}% pass rate`, icon: 'ti ti-circle-check', bg: 'bg-success-subtle', text: 'text-success', border: 'border-success-subtle' },
+        { title: 'Fail Count', value: failCount, sub: 'Failed / mismatched', icon: 'ti ti-circle-x', bg: 'bg-danger-subtle', text: 'text-danger', border: 'border-danger-subtle' },
+        { title: 'Duplicate Count', value: duplicateCount, sub: 'Already saved in DB', icon: 'ti ti-alert-triangle', bg: 'bg-warning-subtle', text: 'text-warning-emphasis', border: 'border-warning-subtle' }
+      ];
+      return (
+        <div className="row row-cols-2 row-cols-md-4 g-3 mb-4">
+          {s8Cards.map((card, i) => (
+            <div className="col" key={i}>
+              <div className="card p-3 bg-white shadow-xs rounded-4 h-100 border glass-card">
+                <div className="d-flex align-items-center justify-content-between gap-2 h-100">
+                  <div>
+                    <div className="text-muted fw-semibold mb-1" style={{ fontSize: '12px', lineHeight: '1.25' }}>{card.title}</div>
+                    <div className="fw-bold fs-4 text-dark font-mono lh-1">{card.value}</div>
+                    <div className={`${card.text} fw-medium mt-1.5`} style={{ fontSize: '11.5px', lineHeight: '1.2' }}>{card.sub}</div>
+                  </div>
+                  <div className={`${card.bg} ${card.text} border ${card.border} rounded-3 d-flex align-items-center justify-content-center flex-shrink-0`} style={{ width: '40px', height: '40px' }}>
+                    <i className={`${card.icon}`} style={{ fontSize: '20px' }}></i>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (isStage9Dashboard) {
+      const s9 = summary.stage9 || {};
+      const totalCount = s9.totalCount ?? summary.totalExecutions ?? 0;
+      const passCount = s9.passCount ?? summary.passedCount ?? 0;
+      const printedCount = s9.printedCount ?? 0;
+      const pendingPrintCount = s9.pendingPrintCount ?? Math.max(0, totalCount - printedCount - (s9.failCount ?? summary.failedCount ?? 0));
+      const failCount = s9.failCount ?? summary.failedCount ?? 0;
+      const passRate = totalCount > 0 ? ((passCount / totalCount) * 100).toFixed(1) : '100.0';
+      const s9Cards = [
+        { title: 'Total Count', value: totalCount, sub: `${timeframe.toUpperCase()} meters`, icon: 'ti ti-sum', bg: 'bg-primary-subtle', text: 'text-primary', border: 'border-primary-subtle' },
+        { title: 'Pass Count', value: passCount, sub: `${passRate}% pass rate`, icon: 'ti ti-circle-check', bg: 'bg-success-subtle', text: 'text-success', border: 'border-success-subtle' },
+        { title: 'Printed Count', value: printedCount, sub: `of ${totalCount} meters`, icon: 'ti ti-printer', bg: 'bg-info-subtle', text: 'text-info', border: 'border-info-subtle' },
+        { title: 'Pending Print', value: pendingPrintCount, sub: 'Awaiting laser print', icon: 'ti ti-clock', bg: 'bg-warning-subtle', text: 'text-warning-emphasis', border: 'border-warning-subtle' },
+        { title: 'Fail Count', value: failCount, sub: 'Failed / rejected', icon: 'ti ti-circle-x', bg: 'bg-danger-subtle', text: 'text-danger', border: 'border-danger-subtle' }
+      ];
+      return (
+        <div className="row row-cols-2 row-cols-md-3 row-cols-xl-5 g-2.5 mb-4">
+          {s9Cards.map((card, i) => (
+            <div className="col" key={i}>
+              <div className="card p-3 bg-white shadow-xs rounded-4 h-100 border glass-card">
+                <div className="d-flex align-items-center justify-content-between gap-2 h-100">
+                  <div>
+                    <div className="text-muted fw-semibold mb-1" style={{ fontSize: '11.5px', lineHeight: '1.25' }}>{card.title}</div>
+                    <div className="fw-bold fs-4 text-dark font-mono lh-1">{card.value}</div>
+                    <div className={`${card.text} fw-medium mt-1.5`} style={{ fontSize: '11px', lineHeight: '1.2' }}>{card.sub}</div>
+                  </div>
+                  <div className={`${card.bg} ${card.text} border ${card.border} rounded-3 d-flex align-items-center justify-content-center flex-shrink-0`} style={{ width: '36px', height: '36px' }}>
+                    <i className={`${card.icon}`} style={{ fontSize: '18px' }}></i>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    const totalCount = summary.totalExecutions ?? 0;
+    const passCount = summary.passedCount ?? 0;
+    const failCount = summary.failedCount ?? 0;
+    const holdCount = summary.holdCount ?? 0;
+    const distinctMeters = summary.distinctMeters ?? 0;
+    const passRate = totalCount > 0 ? ((passCount / totalCount) * 100).toFixed(1) : '100.0';
+    const generalCards = [
+      { title: 'Total Count', value: totalCount, sub: `${timeframe.toUpperCase()} tests`, icon: 'ti ti-sum', bg: 'bg-primary-subtle', text: 'text-primary', border: 'border-primary-subtle' },
+      { title: 'Pass Count', value: passCount, sub: `${passRate}% pass rate`, icon: 'ti ti-circle-check', bg: 'bg-success-subtle', text: 'text-success', border: 'border-success-subtle' },
+      { title: 'Distinct Meters', value: distinctMeters, sub: 'Unique meters tested', icon: 'ti ti-cpu', bg: 'bg-info-subtle', text: 'text-info', border: 'border-info-subtle' },
+      { title: 'Hold / Pending', value: holdCount, sub: 'Awaiting clearance', icon: 'ti ti-clock', bg: 'bg-warning-subtle', text: 'text-warning-emphasis', border: 'border-warning-subtle' },
+      { title: 'Fail Count', value: failCount, sub: 'Failed / rejected', icon: 'ti ti-circle-x', bg: 'bg-danger-subtle', text: 'text-danger', border: 'border-danger-subtle' }
+    ];
+    return (
+      <div className="row row-cols-2 row-cols-md-3 row-cols-xl-5 g-2.5 mb-4">
+        {generalCards.map((card, i) => (
+          <div className="col" key={i}>
+            <div className="card p-3 bg-white shadow-xs rounded-4 h-100 border glass-card">
+              <div className="d-flex align-items-center justify-content-between gap-2 h-100">
+                <div>
+                  <div className="text-muted fw-semibold mb-1" style={{ fontSize: '11.5px', lineHeight: '1.25' }}>{card.title}</div>
+                  <div className="fw-bold fs-4 text-dark font-mono lh-1">{card.value}</div>
+                  <div className={`${card.text} fw-medium mt-1.5`} style={{ fontSize: '11px', lineHeight: '1.2' }}>{card.sub}</div>
+                </div>
+                <div className={`${card.bg} ${card.text} border ${card.border} rounded-3 d-flex align-items-center justify-content-center flex-shrink-0`} style={{ width: '36px', height: '36px' }}>
+                  <i className={`${card.icon}`} style={{ fontSize: '18px' }}></i>
+                </div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   return (
     <>
-      <div className="row mb-4">
-        <div className="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
-          <div>
-            <h1 className="fs-3 mb-0 fw-bold">Supervisor Dashboard</h1>
-          </div>
-          <Link to="/assignments" className="btn btn-primary btn-sm">
-            <i className="ti ti-sliders me-1"></i> Assign Stage to Operator
-          </Link>
+      <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
+        <div>
+          <h3 className="fs-4 fw-bold text-dark mb-0">Analytics &amp; Production Reports</h3>
+        </div>
+        <div className="btn-group btn-group-sm bg-white border rounded-2 p-0.5 shadow-2xs" role="group">
+          {[
+            { key: 'day', label: 'DAILY' },
+            { key: 'week', label: 'WEEKLY' },
+            { key: 'month', label: 'MONTHLY' },
+            { key: 'year', label: 'YEARLY' }
+          ].map(t => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setTimeframe(t.key)}
+              className={`btn px-3 py-1.5 fw-bold ${timeframe === t.key ? 'btn-primary text-white' : 'btn-light bg-white text-dark border-0'}`}
+              style={{ fontSize: '12px' }}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      <div className="row g-3 mb-4">
-        <div className="col-lg-8 col-12">
-          <div className="card shadow-sm h-100">
-            <div className="card-header bg-white px-4 py-3">
-              <h4 className="mb-0 h5 fw-bold">Active Operator Assignments</h4>
-            </div>
-            <div className="table-responsive">
-              <table className="table mb-0 align-middle">
-                <thead className="table-light">
-                  <tr>
-                    <th>Operator</th>
-                    <th>Stage</th>
-                    <th>Station ID</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {assignments
-                    .slice((assignPage - 1) * assignPageSize, assignPage * assignPageSize)
-                    .map(a => (
-                      <tr key={a.id}>
-                        <td className="fw-bold">{a.operator_name || a.employee_id}</td>
-                        <td className="text-primary">{a.stage_name}</td>
-                        <td>{a.station_id}</td>
-                        <td><StatusBadge status={a.status} /></td>
-                      </tr>
-                    ))}
-                  {assignments.length === 0 && (
-                    <tr>
-                      <td colSpan="4" className="text-center py-4 text-muted">
-                        <i className="ti ti-folder-off fs-4 d-block mb-1 text-secondary opacity-50"></i>
-                        <span className="fw-semibold">Data not found</span>
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-            {assignments.length > 0 && (
-              <Pagination
-                currentPage={assignPage}
-                totalItems={assignments.length}
-                pageSize={assignPageSize}
-                onPageChange={setAssignPage}
-                onPageSizeChange={(newSize) => {
-                  setAssignPageSize(newSize);
-                  setAssignPage(1);
-                }}
-              />
-            )}
-          </div>
-        </div>
+      {renderKpiCards()}
 
-        <div className="col-lg-4 col-12">
-          <div className="card shadow-sm h-100">
-            <div className="card-header bg-white px-4 py-3">
-              <h4 className="mb-0 h5 fw-bold">Line Action Alerts</h4>
-            </div>
-            <div className="card-body p-3">
-              <div className="alert alert-warning mb-3">
-                <strong className="d-block mb-1">Stage 6 Bottleneck Alert</strong>
-                <small>2 meters pending calibration hardware jig clearance</small>
-              </div>
-              <div className="alert alert-info mb-0">
-                <strong className="d-block mb-1">Yield Status OK</strong>
-                <small>Line yield currently operating at {data?.stats?.yieldPercentage || 100}%</small>
-              </div>
-            </div>
-          </div>
+      <div className="row g-3 mb-4">
+        <div className="col-12">
+          {isStage4Dashboard ? (
+            <Stage4AreaOverviewChart trendData={analytics?.trendData || []} timeframe={timeframe} />
+          ) : isStage8Dashboard ? (
+            <Stage8AreaOverviewChart trendData={analytics?.trendData || []} timeframe={timeframe} />
+          ) : isStage9Dashboard ? (
+            <Stage9AreaOverviewChart trendData={analytics?.trendData || []} timeframe={timeframe} />
+          ) : (
+            <ProductionAreaOverviewChart trendData={analytics?.trendData || []} timeframe={timeframe} />
+          )}
         </div>
       </div>
     </>
   );
+}
+
+export function SupervisorDashboardView() {
+  return <MinimalAnalyticsDashboardView />;
 }
 
 export function OperatorDashboardView() {
@@ -1061,93 +1167,7 @@ export function OperatorDashboardView() {
 }
 
 export function QCDashboardView() {
-  const [queue, setQueue] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [qcPage, setQcPage] = useState(1);
-  const [qcPageSize, setQcPageSize] = useState(10);
-
-  useEffect(() => {
-    qcService.getQCQueue().then(res => {
-      setQueue(res.queue || []);
-      setLoading(false);
-    }).catch(err => {
-      console.error(err);
-      setLoading(false);
-    });
-  }, []);
-
-  if (loading) return <DashboardSkeleton cards={4} columns={6} />;
-
-  return (
-    <>
-      <div className="row mb-4">
-        <div className="col-12 d-flex justify-content-between align-items-center">
-          <div>
-            <h1 className="fs-3 mb-0 fw-bold">Quality Control Portal</h1>
-          </div>
-          <Link to="/qc" className="btn btn-success btn-sm">
-            <i className="ti ti-shield-check me-1"></i> Inspect Pending Queue ({queue.length})
-          </Link>
-        </div>
-      </div>
-
-      <div className="card shadow-sm">
-        <div className="card-header bg-white px-4 py-3">
-          <h4 className="mb-0 h5 fw-bold">Meters Pending Final QC Inspection</h4>
-        </div>
-        <div className="table-responsive">
-          <table className="table mb-0 align-middle">
-            <thead className="table-light">
-              <tr>
-                <th>Meter No</th>
-                <th>Serial No</th>
-                <th>Batch</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {queue
-                .slice((qcPage - 1) * qcPageSize, qcPage * qcPageSize)
-                .map(m => (
-                  <tr key={m.id}>
-                    <td className="fw-bold text-primary">{m.meter_no}</td>
-                    <td>{m.serial_no}</td>
-                    <td>{m.batch_no}</td>
-                    <td><StatusBadge status={m.status} /></td>
-                    <td>
-                      <Link to={`/qc?meter=${m.meter_no}`} className="btn btn-sm btn-outline-primary">
-                        Inspect Traceability
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-              {queue.length === 0 && (
-                <tr>
-                  <td colSpan="5" className="text-center py-4 text-muted">
-                    <i className="ti ti-folder-off fs-4 d-block mb-1 text-secondary opacity-50"></i>
-                    <span className="fw-semibold">Data not found</span>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        {queue.length > 0 && (
-          <Pagination
-            currentPage={qcPage}
-            totalItems={queue.length}
-            pageSize={qcPageSize}
-            onPageChange={setQcPage}
-            onPageSizeChange={(newSize) => {
-              setQcPageSize(newSize);
-              setQcPage(1);
-            }}
-          />
-        )}
-      </div>
-    </>
-  );
+  return <MinimalAnalyticsDashboardView />;
 }
 
 export function ReportDashboardView() {
