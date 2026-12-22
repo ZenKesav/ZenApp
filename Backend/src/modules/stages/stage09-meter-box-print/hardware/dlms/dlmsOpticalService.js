@@ -2819,6 +2819,8 @@ class DlmsOpticalService {
     const roleNorm = this.normalizeRoleType(row.resolved_user_role || row.user_role);
     return {
       ...row,
+      mm_yyyy: row.mm_yyyy || row.month_year || null,
+      month_year: row.month_year || row.mm_yyyy || null,
       operator_name: opName,
       user_role: roleNorm,
       operator_role: row.resolved_user_role || roleNorm,
@@ -2894,7 +2896,20 @@ class DlmsOpticalService {
                 wf.month_year, 
                 wf.form_title, 
                 wf.target_quantity, 
-                wf.completed_quantity,
+                COALESCE(
+                  (SELECT COUNT(*)::int
+                   FROM stage09_meter_records sr
+                   LEFT JOIN users su ON (sr.operator_id = su.employee_id OR sr.operator_id = su.user_name OR sr.operator_id = su.name)
+                   WHERE sr.work_id = r.work_id
+                     AND COALESCE(sr.stage_id, wf.stage_number, 9) = COALESCE(r.stage_id, wf.stage_number, 9)
+                     AND LOWER(COALESCE(sr.print, '')) = 'printed'
+                     AND UPPER(COALESCE(sr.user_role, su.role, 'OPERATOR')) NOT LIKE '%SUPERVISOR%'
+                     AND UPPER(COALESCE(sr.user_role, su.role, 'OPERATOR')) NOT LIKE '%QC%'
+                     AND UPPER(COALESCE(sr.user_role, su.role, 'OPERATOR')) NOT LIKE '%QUALITY%'
+                     AND UPPER(COALESCE(su.role, sr.user_role, 'OPERATOR')) NOT LIKE '%ADMIN%'),
+                  wf.completed_quantity,
+                  0
+                ) as completed_quantity,
                 wf.created_by as work_created_by,
                 wf.updated_by as work_updated_by,
                 wf.created_at as work_created_at,
@@ -2939,7 +2954,20 @@ class DlmsOpticalService {
                 wf.month_year, 
                 wf.form_title, 
                 wf.target_quantity, 
-                wf.completed_quantity,
+                COALESCE(
+                  (SELECT COUNT(*)::int
+                   FROM stage09_meter_records sr
+                   LEFT JOIN users su ON (sr.operator_id = su.employee_id OR sr.operator_id = su.user_name OR sr.operator_id = su.name)
+                   WHERE sr.work_id = r.work_id
+                     AND COALESCE(sr.stage_id, wf.stage_number, 9) = COALESCE(r.stage_id, wf.stage_number, 9)
+                     AND LOWER(COALESCE(sr.print, '')) = 'printed'
+                     AND UPPER(COALESCE(sr.user_role, su.role, 'OPERATOR')) NOT LIKE '%SUPERVISOR%'
+                     AND UPPER(COALESCE(sr.user_role, su.role, 'OPERATOR')) NOT LIKE '%QC%'
+                     AND UPPER(COALESCE(sr.user_role, su.role, 'OPERATOR')) NOT LIKE '%QUALITY%'
+                     AND UPPER(COALESCE(su.role, sr.user_role, 'OPERATOR')) NOT LIKE '%ADMIN%'),
+                  wf.completed_quantity,
+                  0
+                ) as completed_quantity,
                 wf.description as work_description,
                 wf.created_by as work_created_by,
                 wf.updated_by as work_updated_by,

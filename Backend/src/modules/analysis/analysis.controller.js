@@ -21,13 +21,15 @@ const AnalysisController = {
 
   async getOperatorAnalytics(req, res, next) {
     try {
-      const { operator_id, employee_id, timeframe, shift_name, stage_id } = req.query;
+      const { operator_id, employee_id, timeframe, shift_name, stage_id, work_id, role_type } = req.query;
       const opId = employee_id || operator_id || req.user?.employee_id || 'ALL';
       const analytics = await AnalysisService.getOperatorAnalytics({
         operatorId: opId,
         timeframe: timeframe || 'day',
         shiftName: shift_name || 'ALL',
-        stageId: stage_id || 'ALL'
+        stageId: stage_id || 'ALL',
+        workId: work_id || 'ALL',
+        roleType: role_type || 'ALL'
       });
       return res.status(200).json({ success: true, data: analytics });
     } catch (err) {

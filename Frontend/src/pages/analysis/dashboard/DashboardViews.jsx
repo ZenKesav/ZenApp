@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { productionService, assignmentService, reportService, operatorService } from '../../../services/apiServices';
+import { productionService, assignmentService, reportService, operatorService, stageManagementService } from '../../../services/apiServices';
 import StatusBadge from '../../../components/common/StatusBadge/StatusBadge';
 import { SkeletonCard, SkeletonTable, Pagination } from '../../../components/CommonComponents';
 
@@ -274,17 +274,49 @@ function MinimalAnalyticsDashboardView() {
   const [analytics, setAnalytics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [timeframe, setTimeframe] = useState('day');
+  const [stage9WorkForms, setStage9WorkForms] = useState([]);
+  const [selectedWorkId, setSelectedWorkId] = useState('ALL');
+  const [workFormsLoaded, setWorkFormsLoaded] = useState(false);
 
   const selectedStage = selectedStageId && selectedStageId !== 'all'
     ? String(selectedStageId)
     : (user?.stage_id ? String(user.stage_id) : 'ALL');
+  const isStage9Selected = Number(selectedStage !== 'ALL' ? selectedStage : 0) === 9;
 
   useEffect(() => {
+    if (!isStage9Selected) {
+      setWorkFormsLoaded(true);
+      return;
+    }
+    let mounted = true;
+    stageManagementService.getForms({ stage_number: 9 })
+      .then(res => {
+        if (!mounted) return;
+        const list = Array.isArray(res) ? res : (res?.forms || res?.data || []);
+        setStage9WorkForms(list);
+        const activeForm =
+          list.find(f => Boolean(f.assigned_operator_id) && f.status !== 'DE-ACTIVE' && f.status !== 'COMPLETED') ||
+          list.find(f => String(f.status || '').toUpperCase() === 'ACTIVE') ||
+          list[0];
+        if (activeForm?.form_id) {
+          setSelectedWorkId(activeForm.form_id);
+        }
+        setWorkFormsLoaded(true);
+      })
+      .catch(() => {
+        if (mounted) setWorkFormsLoaded(true);
+      });
+    return () => { mounted = false; };
+  }, [isStage9Selected]);
+
+  useEffect(() => {
+    if (isStage9Selected && !workFormsLoaded) return;
     operatorService.getAnalytics({
       employee_id: 'ALL',
       timeframe,
       shift_name: 'ALL',
-      stage_id: selectedStage
+      stage_id: selectedStage,
+      ...(isStage9Selected && selectedWorkId ? { work_id: selectedWorkId } : {})
     })
       .then(res => {
         const payload = res?.data || res;
@@ -295,7 +327,7 @@ function MinimalAnalyticsDashboardView() {
         console.error('Failed to fetch supervisor analytics:', err);
         setLoading(false);
       });
-  }, [timeframe, selectedStage]);
+  }, [timeframe, selectedStage, isStage9Selected, workFormsLoaded, selectedWorkId]);
 
   if (loading) return <DashboardSkeleton cards={4} columns={6} />;
 
@@ -382,20 +414,18 @@ function MinimalAnalyticsDashboardView() {
     if (isStage9Dashboard) {
       const s9 = summary.stage9 || {};
       const totalCount = s9.totalCount ?? summary.totalExecutions ?? 0;
-      const passCount = s9.passCount ?? summary.passedCount ?? 0;
       const printedCount = s9.printedCount ?? 0;
       const pendingPrintCount = s9.pendingPrintCount ?? Math.max(0, totalCount - printedCount - (s9.failCount ?? summary.failedCount ?? 0));
       const failCount = s9.failCount ?? summary.failedCount ?? 0;
-      const passRate = totalCount > 0 ? ((passCount / totalCount) * 100).toFixed(1) : '100.0';
+      const tfLabel = timeframe === 'day' ? 'TODAY' : timeframe.toUpperCase();
       const s9Cards = [
-        { title: 'Total Count', value: totalCount, sub: `${timeframe.toUpperCase()} meters`, icon: 'ti ti-sum', bg: 'bg-primary-subtle', text: 'text-primary', border: 'border-primary-subtle' },
-        { title: 'Pass Count', value: passCount, sub: `${passRate}% pass rate`, icon: 'ti ti-circle-check', bg: 'bg-success-subtle', text: 'text-success', border: 'border-success-subtle' },
-        { title: 'Printed Count', value: printedCount, sub: `of ${totalCount} meters`, icon: 'ti ti-printer', bg: 'bg-info-subtle', text: 'text-info', border: 'border-info-subtle' },
+        { title: 'Total Count', value: totalCount, sub: `${tfLabel} meters`, icon: 'ti ti-sum', bg: 'bg-primary-subtle', text: 'text-primary', border: 'border-primary-subtle' },
+        { title: 'Total Print Count', value: printedCount, sub: `of ${totalCount} meters`, icon: 'ti ti-printer', bg: 'bg-info-subtle', text: 'text-info', border: 'border-info-subtle' },
         { title: 'Pending Print', value: pendingPrintCount, sub: 'Awaiting laser print', icon: 'ti ti-clock', bg: 'bg-warning-subtle', text: 'text-warning-emphasis', border: 'border-warning-subtle' },
         { title: 'Fail Count', value: failCount, sub: 'Failed / rejected', icon: 'ti ti-circle-x', bg: 'bg-danger-subtle', text: 'text-danger', border: 'border-danger-subtle' }
       ];
       return (
-        <div className="row row-cols-2 row-cols-md-3 row-cols-xl-5 g-2.5 mb-4">
+        <div className="row row-cols-2 row-cols-md-4 g-3 mb-4">
           {s9Cards.map((card, i) => (
             <div className="col" key={i}>
               <div className="card p-3 bg-white shadow-xs rounded-4 h-100 border glass-card">
@@ -457,23 +487,51 @@ function MinimalAnalyticsDashboardView() {
         <div>
           <h3 className="fs-4 fw-bold text-dark mb-0">Analytics &amp; Production Reports</h3>
         </div>
-        <div className="btn-group btn-group-sm bg-white border rounded-2 p-0.5 shadow-2xs" role="group">
-          {[
-            { key: 'day', label: 'DAILY' },
-            { key: 'week', label: 'WEEKLY' },
-            { key: 'month', label: 'MONTHLY' },
-            { key: 'year', label: 'YEARLY' }
-          ].map(t => (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setTimeframe(t.key)}
-              className={`btn px-3 py-1.5 fw-bold ${timeframe === t.key ? 'btn-primary text-white' : 'btn-light bg-white text-dark border-0'}`}
-              style={{ fontSize: '12px' }}
-            >
-              {t.label}
-            </button>
-          ))}
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          {isStage9Dashboard && (
+            <div className="d-flex align-items-center gap-2 flex-nowrap">
+              <span className="small text-secondary fw-semibold text-nowrap">Work ID:</span>
+              <select
+                className="form-select form-select-sm bg-white fw-semibold"
+                value={selectedWorkId}
+                onChange={(e) => setSelectedWorkId(e.target.value)}
+                style={{ minWidth: '175px' }}
+              >
+                <option value="ALL">All Work IDs</option>
+                {stage9WorkForms.map(f => (
+                  <option key={f.form_id} value={f.form_id}>
+                    {f.form_id}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="btn-group btn-group-sm bg-white border rounded-2 p-0.5 shadow-2xs" role="group">
+            {(isStage9Dashboard
+              ? [
+                  { key: 'day', label: 'Today' },
+                  { key: 'week', label: 'Weekly' },
+                  { key: 'month', label: 'Monthly' },
+                  { key: 'year', label: 'Yearly' }
+                ]
+              : [
+                  { key: 'day', label: 'DAILY' },
+                  { key: 'week', label: 'WEEKLY' },
+                  { key: 'month', label: 'MONTHLY' },
+                  { key: 'year', label: 'YEARLY' }
+                ]
+            ).map(t => (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setTimeframe(t.key)}
+                className={`btn px-3 py-1.5 fw-bold ${timeframe === t.key ? 'btn-primary text-white' : 'btn-light bg-white text-dark border-0'}`}
+                style={{ fontSize: '12px' }}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -521,12 +579,48 @@ export function OperatorDashboardView() {
     if (user?.stage_id) return String(user.stage_id);
     return 'ALL';
   });
+  const [stage9WorkForms, setStage9WorkForms] = useState([]);
+  const [selectedWorkId, setSelectedWorkId] = useState('ALL');
+  const [workFormsLoaded, setWorkFormsLoaded] = useState(false);
 
   useEffect(() => {
     if (selectedStageId && selectedStageId !== 'all') {
       setSelectedStage(String(selectedStageId));
     }
   }, [selectedStageId]);
+
+  const activeStageNumForQuery = Number(
+    selectedStageId && selectedStageId !== 'all'
+      ? selectedStageId
+      : (selectedStage !== 'ALL' ? selectedStage : user?.stage_id)
+  );
+  const isStage9Selected = activeStageNumForQuery === 9;
+
+  useEffect(() => {
+    if (!isStage9Selected) {
+      setWorkFormsLoaded(true);
+      return;
+    }
+    let mounted = true;
+    stageManagementService.getForms({ stage_number: 9 })
+      .then(res => {
+        if (!mounted) return;
+        const list = Array.isArray(res) ? res : (res?.forms || res?.data || []);
+        setStage9WorkForms(list);
+        const activeForm =
+          list.find(f => Boolean(f.assigned_operator_id) && f.status !== 'DE-ACTIVE' && f.status !== 'COMPLETED') ||
+          list.find(f => String(f.status || '').toUpperCase() === 'ACTIVE') ||
+          list[0];
+        if (activeForm?.form_id) {
+          setSelectedWorkId(activeForm.form_id);
+        }
+        setWorkFormsLoaded(true);
+      })
+      .catch(() => {
+        if (mounted) setWorkFormsLoaded(true);
+      });
+    return () => { mounted = false; };
+  }, [isStage9Selected]);
 
   // Load Assignments & Auto-Select Assigned Stage
   useEffect(() => {
@@ -543,11 +637,14 @@ export function OperatorDashboardView() {
 
   // Fetch Operator Analytics when filters change
   useEffect(() => {
+    if (isStage9Selected && !workFormsLoaded) return;
     operatorService.getAnalytics({
-      employee_id: selectedOperator,
+      employee_id: isStage9Selected ? 'ALL' : selectedOperator,
       timeframe,
       shift_name: selectedShift,
-      stage_id: selectedStage
+      stage_id: selectedStage,
+      ...(isStage9Selected ? { role_type: 'OPERATOR' } : {}),
+      ...(isStage9Selected && selectedWorkId ? { work_id: selectedWorkId } : {})
     })
       .then(res => {
         const payload = res?.data || res;
@@ -558,7 +655,7 @@ export function OperatorDashboardView() {
         console.error('Failed to fetch operator analytics:', err);
         setLoading(false);
       });
-  }, [timeframe, selectedShift, selectedOperator, selectedStage]);
+  }, [timeframe, selectedShift, selectedOperator, selectedStage, isStage9Selected, workFormsLoaded, selectedWorkId]);
 
   if (loading) return <DashboardSkeleton cards={4} columns={7} />;
 
@@ -674,23 +771,51 @@ export function OperatorDashboardView() {
           <div>
             <h3 className="fs-4 fw-bold text-dark mb-0">Analytics & Production Reports</h3>
           </div>
-          <div className="btn-group btn-group-sm bg-white border rounded-2 p-0.5 shadow-2xs" role="group">
-            {[
-              { key: 'day', label: 'DAILY' },
-              { key: 'week', label: 'WEEKLY' },
-              { key: 'month', label: 'MONTHLY' },
-              { key: 'year', label: 'YEARLY' }
-            ].map(t => (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setTimeframe(t.key)}
-                className={`btn px-3 py-1.5 fw-bold ${timeframe === t.key ? 'btn-primary text-white' : 'btn-light bg-white text-dark border-0'}`}
-                style={{ fontSize: '12px' }}
-              >
-                {t.label}
-              </button>
-            ))}
+          <div className="d-flex flex-wrap align-items-center gap-2">
+            {isStage9Dashboard && (
+              <div className="d-flex align-items-center gap-2 flex-nowrap">
+                <span className="small text-secondary fw-semibold text-nowrap">Work ID:</span>
+                <select
+                  className="form-select form-select-sm bg-white fw-semibold"
+                  value={selectedWorkId}
+                  onChange={(e) => setSelectedWorkId(e.target.value)}
+                  style={{ minWidth: '175px' }}
+                >
+                  <option value="ALL">All Work IDs</option>
+                  {stage9WorkForms.map(f => (
+                    <option key={f.form_id} value={f.form_id}>
+                      {f.form_id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="btn-group btn-group-sm bg-white border rounded-2 p-0.5 shadow-2xs" role="group">
+              {(isStage9Dashboard
+                ? [
+                    { key: 'day', label: 'Today' },
+                    { key: 'week', label: 'Weekly' },
+                    { key: 'month', label: 'Monthly' },
+                    { key: 'year', label: 'Yearly' }
+                  ]
+                : [
+                    { key: 'day', label: 'DAILY' },
+                    { key: 'week', label: 'WEEKLY' },
+                    { key: 'month', label: 'MONTHLY' },
+                    { key: 'year', label: 'YEARLY' }
+                  ]
+              ).map(t => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setTimeframe(t.key)}
+                  className={`btn px-3 py-1.5 fw-bold ${timeframe === t.key ? 'btn-primary text-white' : 'btn-light bg-white text-dark border-0'}`}
+                  style={{ fontSize: '12px' }}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -782,20 +907,18 @@ export function OperatorDashboardView() {
       })() : isStage9Dashboard ? (() => {
         const s9 = summary.stage9 || {};
         const totalCount = s9.totalCount ?? summary.totalExecutions ?? 0;
-        const passCount = s9.passCount ?? summary.passedCount ?? 0;
         const printedCount = s9.printedCount ?? 0;
         const pendingPrintCount = s9.pendingPrintCount ?? Math.max(0, totalCount - printedCount - (s9.failCount ?? summary.failedCount ?? 0));
         const failCount = s9.failCount ?? summary.failedCount ?? 0;
-        const passRate = totalCount > 0 ? ((passCount / totalCount) * 100).toFixed(1) : '100.0';
+        const tfLabel = timeframe === 'day' ? 'TODAY' : timeframe.toUpperCase();
         const s9Cards = [
-          { title: 'Total Count', value: totalCount, sub: `${timeframe.toUpperCase()} meters`, icon: 'ti ti-sum', bg: 'bg-primary-subtle', text: 'text-primary', border: 'border-primary-subtle' },
-          { title: 'Pass Count', value: passCount, sub: `${passRate}% pass rate`, icon: 'ti ti-circle-check', bg: 'bg-success-subtle', text: 'text-success', border: 'border-success-subtle' },
-          { title: 'Printed Count', value: printedCount, sub: `of ${totalCount} meters`, icon: 'ti ti-printer', bg: 'bg-info-subtle', text: 'text-info', border: 'border-info-subtle' },
+          { title: 'Total Count', value: totalCount, sub: `${tfLabel} meters`, icon: 'ti ti-sum', bg: 'bg-primary-subtle', text: 'text-primary', border: 'border-primary-subtle' },
+          { title: 'Total Print Count', value: printedCount, sub: `of ${totalCount} meters`, icon: 'ti ti-printer', bg: 'bg-info-subtle', text: 'text-info', border: 'border-info-subtle' },
           { title: 'Pending Print', value: pendingPrintCount, sub: 'Awaiting laser print', icon: 'ti ti-clock', bg: 'bg-warning-subtle', text: 'text-warning-emphasis', border: 'border-warning-subtle' },
           { title: 'Fail Count', value: failCount, sub: 'Failed / rejected', icon: 'ti ti-circle-x', bg: 'bg-danger-subtle', text: 'text-danger', border: 'border-danger-subtle' }
         ];
         return (
-          <div className="row row-cols-2 row-cols-md-3 row-cols-xl-5 g-2.5 mb-4">
+          <div className="row row-cols-2 row-cols-md-4 g-3 mb-4">
             {s9Cards.map((card, i) => (
               <div className="col" key={i}>
                 <div className="card p-3 bg-white shadow-xs rounded-4 h-100 border glass-card">

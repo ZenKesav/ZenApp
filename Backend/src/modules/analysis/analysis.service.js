@@ -76,7 +76,7 @@ const AnalysisService = {
   },
 
 
-  async getOperatorAnalytics({ operatorId = 'ALL', timeframe = 'day', shiftName = 'ALL', stageId = 'ALL' } = {}) {
+  async getOperatorAnalytics({ operatorId = 'ALL', timeframe = 'day', shiftName = 'ALL', stageId = 'ALL', workId = 'ALL', roleType = 'ALL' } = {}) {
     try {
       const dbUsers = (await query.all(`SELECT employee_id, name, role FROM users ORDER BY employee_id ASC`)) || [];
       const dbShifts = (await query.all(`SELECT id, shift_name, start_time, end_time, duration_hours FROM shifts WHERE status = 'ACTIVE' OR status = 'true' ORDER BY id ASC`)) || [];
@@ -165,14 +165,23 @@ const AnalysisService = {
       let stage9Results = [];
       if (stageId === 'ALL' || parseInt(stageId, 10) === 9) {
         try {
-          let s9Sql = `SELECT r.id, r.meter_serial_no as meter_no, COALESCE(r.stage_id, 9) as stage_id, r.status, r.print, r.print_at, r.operator_id, r.created_at
+          let s9Sql = `SELECT r.id, r.work_id, r.meter_serial_no as meter_no, COALESCE(r.stage_id, 9) as stage_id, r.status, r.print, r.print_at, r.operator_id, r.created_at
                        FROM stage09_meter_records r
                        LEFT JOIN users u ON (r.operator_id = u.employee_id OR r.operator_id = u.user_name OR r.operator_id = u.name)
                        WHERE 1=1`;
           let s9Params = [];
-          if (operatorId && operatorId !== 'ALL') {
+          if (workId && workId !== 'ALL') {
+            s9Sql += ` AND r.work_id = ?`;
+            s9Params.push(workId);
+          } else if (operatorId && operatorId !== 'ALL') {
             s9Sql += ` AND (LOWER(COALESCE(r.operator_id, '')) = LOWER(?) OR LOWER(COALESCE(u.employee_id, '')) = LOWER(?) OR LOWER(COALESCE(u.user_name, '')) = LOWER(?) OR LOWER(COALESCE(u.name, '')) = LOWER(?))`;
             s9Params.push(operatorId, operatorId, operatorId, operatorId);
+          }
+          if (String(roleType || '').toUpperCase() === 'OPERATOR') {
+            s9Sql += ` AND UPPER(COALESCE(r.user_role, u.role, 'OPERATOR')) NOT LIKE '%SUPERVISOR%'
+                       AND UPPER(COALESCE(r.user_role, u.role, 'OPERATOR')) NOT LIKE '%QC%'
+                       AND UPPER(COALESCE(r.user_role, u.role, 'OPERATOR')) NOT LIKE '%QUALITY%'
+                       AND UPPER(COALESCE(u.role, r.user_role, 'OPERATOR')) NOT LIKE '%ADMIN%'`;
           }
           s9Sql += ` ORDER BY r.id DESC LIMIT 1000`;
           stage9Results = (await query.all(s9Sql, s9Params)) || [];

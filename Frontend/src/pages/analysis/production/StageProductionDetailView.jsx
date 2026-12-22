@@ -238,7 +238,7 @@ export default function StageProductionDetailView() {
   const effectiveWorkId = record.work_id || workForm?.form_id || '-';
   const effectiveBatchNo = record.batch_no || workForm?.batch_no || '-';
   const effectiveMonthYear = formatMonthYear(
-    record.month_year || workForm?.month_year || parsedPrintConfig?.mfgDate || record.raw_dlms_data?.mfgDate
+    record.mm_yyyy || record.month_year || workForm?.month_year || parsedPrintConfig?.mfgDate || record.raw_dlms_data?.mfgDate
   );
   const effectiveFormTitle = record.form_title || workForm?.form_title || record.stage_name || 'Meter Box Body Print Work Order';
   const effectiveTargetQty = record.target_quantity || workForm?.target_quantity || '-';

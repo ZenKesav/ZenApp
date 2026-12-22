@@ -453,7 +453,6 @@ export const Stage9AreaOverviewChart = ({ trendData = [], timeframe = 'day' }) =
     ? trendData.map(t => t.label || t.time || '')
     : ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
   const totalSeries = hasData ? trendData.map(t => Number(t.total) || 0) : Array(10).fill(0);
-  const passSeries = hasData ? trendData.map(t => Number(t.passed) || 0) : Array(10).fill(0);
   const printedSeries = hasData ? trendData.map(t => Number(t.s9Printed) || 0) : Array(10).fill(0);
   const pendingPrintSeries = hasData ? trendData.map(t => Number(t.s9PendingPrint) || 0) : Array(10).fill(0);
   const failSeries = hasData ? trendData.map(t => Number(t.failed) || 0) : Array(10).fill(0);
@@ -465,8 +464,8 @@ export const Stage9AreaOverviewChart = ({ trendData = [], timeframe = 'day' }) =
       zoom: { enabled: false },
       toolbar: { show: false }
     },
-    colors: ['#6366f1', '#198754', '#0ea5e9', '#f59e0b', '#dc3545'],
-    stroke: { width: [2.5, 2.5, 2.5, 2, 2], curve: 'smooth' },
+    colors: ['#6366f1', '#0ea5e9', '#f59e0b', '#dc3545'],
+    stroke: { width: [2.5, 2.5, 2, 2], curve: 'smooth' },
     markers: { size: 4, hover: { sizeOffset: 2 } },
     dataLabels: {
       enabled: true,
@@ -520,14 +519,13 @@ export const Stage9AreaOverviewChart = ({ trendData = [], timeframe = 'day' }) =
   const series = showingAll
     ? [
         { name: 'Total Count', data: totalSeries },
-        { name: 'Pass Count', data: passSeries },
-        { name: 'Printed Count', data: printedSeries },
+        { name: 'Total Print Count', data: printedSeries },
         { name: 'Pending Print', data: pendingPrintSeries },
         { name: 'Fail Count', data: failSeries }
       ]
     : [
         { name: 'Total Count', data: totalSeries },
-        { name: 'Printed Count', data: printedSeries }
+        { name: 'Total Print Count', data: printedSeries }
       ];
 
   const getTitle = () => {
@@ -535,7 +533,7 @@ export const Stage9AreaOverviewChart = ({ trendData = [], timeframe = 'day' }) =
       case 'week': return 'Weekly Production Overview';
       case 'month': return 'Monthly Production Overview';
       case 'year': return 'Yearly Production Overview';
-      default: return 'Daily Production Overview';
+      default: return 'Today Production Overview';
     }
   };
 
