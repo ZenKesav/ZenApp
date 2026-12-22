@@ -27,7 +27,7 @@ export default function StageManagementTable({
             <tr>
               <th style={{ width: '60px' }} className="text-center">S.No</th>
               <th style={{ width: '100px' }} className="text-center">Stage No</th>
-              <th>Stage Name & Line Type</th>
+              <th>Stage Name</th>
               <th>Process Checks & Description</th>
               <th style={{ width: '130px' }} className="text-center">Status</th>
               <th className="text-end pe-4" style={{ minWidth: '135px' }}>Actions</th>
@@ -55,7 +55,6 @@ export default function StageManagementTable({
                     </td>
                     <td>
                       <div className="fw-semibold text-dark">{s.stage_name}</div>
-                      <small className="text-muted text-xs">{s.line_type || 'Main Meter Assembly Line'}</small>
                     </td>
                     <td className="small text-dark text-wrap" style={{ maxWidth: '320px' }}>
                       <span className="text-secondary">{s.description || '-'}</span>

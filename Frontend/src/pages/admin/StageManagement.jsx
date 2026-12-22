@@ -41,7 +41,6 @@ export default function StageManagement() {
   const [stageNumber, setStageNumber] = useState(1);
   const [stageName, setStageName] = useState('');
   const [description, setDescription] = useState('');
-  const [lineType, setLineType] = useState('Main Meter Assembly Line');
   const [submitting, setSubmitting] = useState(false);
 
   // Edit Stage Modal state
@@ -50,7 +49,6 @@ export default function StageManagement() {
   const [editStageNumber, setEditStageNumber] = useState(1);
   const [editStageName, setEditStageName] = useState('');
   const [editDescription, setEditDescription] = useState('');
-  const [editLineType, setEditLineType] = useState('Main Meter Assembly Line');
   const [editStatus, setEditStatus] = useState(true);
 
   // Stage Wise View & Forms Modal state
@@ -183,7 +181,6 @@ export default function StageManagement() {
         stage_number: Number(stageNumber),
         stage_name: stageName,
         description: description,
-        line_type: lineType,
         hardware_station: `Station-${String(stageNumber).padStart(2, '0')}`,
         status: true, // Automatically set to true on DB save
         created_by: currentUserEmail
@@ -211,10 +208,36 @@ export default function StageManagement() {
       Number(editStageNumber) !== initialStageRef.current.stageNumber ||
       editStageName.trim() !== initialStageRef.current.stageName ||
       editDescription.trim() !== initialStageRef.current.description ||
-      editLineType !== initialStageRef.current.lineType ||
       editStatus !== initialStageRef.current.status
     )
   );
+
+  const handleOpenEdit = (sObj) => {
+    const num = Number(sObj.stage_number) || 1;
+    const nameStr = sObj.stage_name || '';
+    const descStr = sObj.description || '';
+    const isActive =
+      sObj.status === true ||
+      sObj.status === 'true' ||
+      sObj.status === 'ACTIVE' ||
+      sObj.status === 1 ||
+      sObj.status === '1';
+
+    setEditingStage(sObj);
+    setEditStageNumber(num);
+    setEditStageName(nameStr);
+    setEditDescription(descStr);
+    setEditStatus(isActive);
+
+    initialStageRef.current = {
+      stageNumber: num,
+      stageName: nameStr.trim(),
+      description: descStr.trim(),
+      status: isActive
+    };
+
+    setIsEditOpen(true);
+  };
 
   const handleUpdateStage = async (e) => {
     e.preventDefault();
@@ -225,7 +248,6 @@ export default function StageManagement() {
         stage_number: Number(editStageNumber),
         stage_name: editStageName,
         description: editDescription,
-        line_type: editLineType,
         hardware_station: editingStage.hardware_station || `Station-${String(editStageNumber).padStart(2, '0')}`,
         status: editStatus,
         updated_by: currentUserEmail
@@ -753,13 +775,23 @@ export default function StageManagement() {
     <>
       {/* Header & Title */}
       <div className="row mb-4">
-        <div className="col-12 d-flex justify-content-between align-items-center">
+        <div className="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
           <div>
             <h1 className="fs-3 mb-0 fw-bold text-dark d-flex align-items-center gap-2">
               <i className="ti ti-subtask text-primary"></i>
               <span>Stage Management</span>
             </h1>
           </div>
+          {canCreateStage && (
+            <button
+              type="button"
+              className="btn btn-primary d-inline-flex align-items-center gap-1.5"
+              onClick={() => setIsCreateOpen(true)}
+            >
+              <i className="ti ti-plus fs-5"></i>
+              <span>Create Stage</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -822,7 +854,7 @@ export default function StageManagement() {
                 <tr>
                   <th style={{ width: '60px' }} className="text-center">S.No</th>
                   <th style={{ width: '90px' }} className="text-center">Stage No</th>
-                  <th>Stage Name & Line Type</th>
+                  <th>Stage Name</th>
                   <th>Process Checks & Description</th>
                   <th style={{ width: '130px' }} className="text-center">Status</th>
                   <th className="text-end pe-4" style={{ minWidth: '100px' }}>Actions</th>
@@ -839,7 +871,6 @@ export default function StageManagement() {
                 ) : (
                   paginatedStages.map((s, index) => {
                     const active = s.status === true || s.status === 'true' || s.status === 'ACTIVE' || s.status === 1 || s.status === '1';
-                    const isNic = (s.line_type || '').includes('NIC');
 
                     return (
                       <tr key={s.id}>
@@ -852,7 +883,6 @@ export default function StageManagement() {
                         </td>
                         <td>
                           <div className="fw-semibold text-dark">{s.stage_name}</div>
-                          <small className="text-muted text-xs">{s.line_type || 'Main Meter Assembly Line'}</small>
                         </td>
                         <td className="small text-dark text-wrap" style={{ maxWidth: '320px' }}>
                           <span className="text-secondary">{s.description || '-'}</span>
@@ -886,6 +916,16 @@ export default function StageManagement() {
                                 style={{ width: '32px', height: '32px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
                               >
                                 <i className="ti ti-eye fs-5"></i>
+                              </button>
+                            )}
+                            {canEditStage && (
+                              <button
+                                onClick={() => handleOpenEdit(s)}
+                                className="btn btn-sm btn-action-edit border-0"
+                                title="Edit Stage"
+                                style={{ width: '32px', height: '32px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '6px' }}
+                              >
+                                <i className="ti ti-edit fs-5"></i>
                               </button>
                             )}
                             {canDeleteStage && (
@@ -948,7 +988,7 @@ export default function StageManagement() {
             </div>
           </div>
 
-          <div className="mb-3">
+          <div className="mb-4">
             <label className="form-label fw-semibold text-dark small">Process Validation & Checks Description</label>
             <textarea
               className="form-control"
@@ -957,18 +997,6 @@ export default function StageManagement() {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             ></textarea>
-          </div>
-
-          <div className="mb-4">
-            <label className="form-label fw-semibold text-dark small">Production Line Type *</label>
-            <select
-              className="form-select"
-              value={lineType}
-              onChange={(e) => setLineType(e.target.value)}
-            >
-              <option value="Main Meter Assembly Line">Main Meter Assembly Line</option>
-              <option value="NIC Card Preparation Line">NIC Card Preparation Line</option>
-            </select>
           </div>
 
           <div className="d-flex justify-content-end gap-2 pt-2">
@@ -1025,18 +1053,6 @@ export default function StageManagement() {
               value={editDescription}
               onChange={(e) => setEditDescription(e.target.value)}
             ></textarea>
-          </div>
-
-          <div className="mb-3">
-            <label className="form-label fw-semibold text-dark small">Production Line Type *</label>
-            <select
-              className="form-select"
-              value={editLineType}
-              onChange={(e) => setEditLineType(e.target.value)}
-            >
-              <option value="Main Meter Assembly Line">Main Meter Assembly Line</option>
-              <option value="NIC Card Preparation Line">NIC Card Preparation Line</option>
-            </select>
           </div>
 
           <div className="mb-4">

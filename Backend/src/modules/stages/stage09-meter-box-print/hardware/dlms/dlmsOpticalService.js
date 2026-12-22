@@ -2976,7 +2976,6 @@ class DlmsOpticalService {
                 wf.stage_number as form_stage_number,
                 wf.stage_name as form_stage_name,
                 ps.stage_name as db_stage_name,
-                ps.line_type,
                 ps.hardware_station,
                 COALESCE(r.operator_name, u.name) as resolved_operator_name,
                 COALESCE(r.user_role, u.role, 'OPERATOR') as resolved_user_role

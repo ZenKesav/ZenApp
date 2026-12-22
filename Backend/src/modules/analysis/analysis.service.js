@@ -80,7 +80,7 @@ const AnalysisService = {
     try {
       const dbUsers = (await query.all(`SELECT employee_id, name, role FROM users ORDER BY employee_id ASC`)) || [];
       const dbShifts = (await query.all(`SELECT id, shift_name, start_time, end_time, duration_hours FROM shifts WHERE status = 'ACTIVE' OR status = 'true' ORDER BY id ASC`)) || [];
-      const dbStages = (await query.all(`SELECT stage_number as stage_id, stage_name, description, line_type FROM production_stages ORDER BY stage_number ASC`)) || [];
+      const dbStages = (await query.all(`SELECT stage_number as stage_id, stage_name, description FROM production_stages ORDER BY stage_number ASC`)) || [];
 
       const availableOperators = dbUsers;
       const availableShifts = dbShifts;
@@ -440,7 +440,6 @@ const AnalysisService = {
           stage_id: sId,
           stage_name: sName,
           description: stg.description || '',
-          line_type: stg.line_type || 'Main Meter Assembly Line',
           total: totStg,
           passed: passStg,
           failed: failStg,

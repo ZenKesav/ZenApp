@@ -11,7 +11,6 @@ export default function CreateStageModal({
   const [stageNumber, setStageNumber] = useState(nextStageNumber);
   const [stageName, setStageName] = useState('');
   const [description, setDescription] = useState('');
-  const [lineType, setLineType] = useState('Main Meter Assembly Line');
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -19,7 +18,6 @@ export default function CreateStageModal({
       stage_number: Number(stageNumber),
       stage_name: stageName,
       description,
-      line_type: lineType,
       status: true
     }, () => {
       setStageName('');
@@ -55,7 +53,7 @@ export default function CreateStageModal({
           </div>
         </div>
 
-        <div className="mb-3">
+        <div className="mb-4">
           <label className="form-label fw-semibold text-dark small">Process Description</label>
           <textarea
             className="form-control"
@@ -64,18 +62,6 @@ export default function CreateStageModal({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           ></textarea>
-        </div>
-
-        <div className="mb-4">
-          <label className="form-label fw-semibold text-dark small">Production Line Type *</label>
-          <select
-            className="form-select"
-            value={lineType}
-            onChange={(e) => setLineType(e.target.value)}
-          >
-            <option value="Main Meter Assembly Line">Main Meter Assembly Line</option>
-            <option value="NIC Card Preparation Line">NIC Card Preparation Line</option>
-          </select>
         </div>
 
         <div className="d-flex justify-content-end gap-2 pt-2 border-top">

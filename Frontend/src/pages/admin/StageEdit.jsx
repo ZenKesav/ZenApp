@@ -22,7 +22,6 @@ export default function StageEdit() {
   const [stageName, setStageName] = useState('');
   const [description, setDescription] = useState('');
   const [hardwareStation, setHardwareStation] = useState('');
-  const [lineType, setLineType] = useState('Main Meter Assembly Line');
   const [status, setStatus] = useState(true);
 
   const initialRef = useRef({});
@@ -78,7 +77,6 @@ export default function StageEdit() {
       const nameStr = found.stage_name || '';
       const descStr = found.description || '';
       const hwStr = found.hardware_station || `Station-${String(num).padStart(2, '0')}`;
-      const lType = found.line_type || 'Main Meter Assembly Line';
       const isActive =
         found.status === true ||
         found.status === 'true' ||
@@ -90,7 +88,6 @@ export default function StageEdit() {
       setStageName(nameStr);
       setDescription(descStr);
       setHardwareStation(hwStr);
-      setLineType(lType);
       setStatus(isActive);
 
       initialRef.current = {
@@ -98,7 +95,6 @@ export default function StageEdit() {
         stageName: nameStr.trim(),
         description: descStr.trim(),
         hardwareStation: hwStr.trim(),
-        lineType: lType,
         status: isActive
       };
     } catch (err) {
@@ -121,7 +117,6 @@ export default function StageEdit() {
       stageName.trim() !== initialRef.current.stageName ||
       description.trim() !== initialRef.current.description ||
       hardwareStation.trim() !== initialRef.current.hardwareStation ||
-      lineType !== initialRef.current.lineType ||
       status !== initialRef.current.status);
 
   const handleSubmit = async (e) => {
@@ -138,7 +133,6 @@ export default function StageEdit() {
         stage_number: Number(stageNumber),
         stage_name: stageName.trim(),
         description: description.trim(),
-        line_type: lineType,
         hardware_station: hardwareStation.trim() || `Station-${String(stageNumber).padStart(2, '0')}`,
         status: status,
         updated_by: currentUserEmail
@@ -293,45 +287,24 @@ export default function StageEdit() {
                   </div>
                 </div>
 
-                <div className="row g-3 mb-3">
-                  <div className="col-md-6">
-                    <label className="form-label fw-semibold text-dark small">
-                      Hardware Station <span className="text-danger">*</span>
-                    </label>
-                    <div className="input-group">
-                      <span className="input-group-text bg-light text-muted">
-                        <i className="ti ti-cpu"></i>
-                      </span>
-                      <input
-                        type="text"
-                        className="form-control"
-                        value={hardwareStation}
-                        onChange={(e) => setHardwareStation(e.target.value)}
-                        placeholder="e.g. Station-09"
-                        required
-                      />
-                    </div>
-                    <small className="text-muted text-xs">Physical station or bench ID on shop floor</small>
+                <div className="mb-3">
+                  <label className="form-label fw-semibold text-dark small">
+                    Hardware Station <span className="text-danger">*</span>
+                  </label>
+                  <div className="input-group">
+                    <span className="input-group-text bg-light text-muted">
+                      <i className="ti ti-cpu"></i>
+                    </span>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={hardwareStation}
+                      onChange={(e) => setHardwareStation(e.target.value)}
+                      placeholder="e.g. Station-09"
+                      required
+                    />
                   </div>
-
-                  <div className="col-md-6">
-                    <label className="form-label fw-semibold text-dark small">
-                      Line Type <span className="text-danger">*</span>
-                    </label>
-                    <select
-                      className="form-select"
-                      value={lineType}
-                      onChange={(e) => setLineType(e.target.value)}
-                    >
-                      <option value="Main Meter Assembly Line">Main Meter Assembly Line</option>
-                      <option value="NIC Line">NIC Line</option>
-                      <option value="Packaging Line">Packaging Line</option>
-                      <option value="Sub-Assembly Line">Sub-Assembly Line</option>
-                      <option value="Testing Line">Testing Line</option>
-                      <option value="Inspection Line">Inspection Line</option>
-                    </select>
-                    <small className="text-muted text-xs">Designated manufacturing line</small>
-                  </div>
+                  <small className="text-muted text-xs">Physical station or bench ID on shop floor</small>
                 </div>
 
                 <div className="mb-3">

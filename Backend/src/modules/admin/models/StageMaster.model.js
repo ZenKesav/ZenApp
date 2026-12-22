@@ -25,13 +25,12 @@ const StageMasterModel = {
       : 'true';
 
     const res = await query.run(
-      `INSERT INTO production_stages (stage_number, stage_name, description, line_type, hardware_station, status, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO production_stages (stage_number, stage_name, description, hardware_station, status, created_by)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       [
         stageNum,
         stageData.stage_name,
         stageData.description || '',
-        stageData.line_type || 'Main Meter Assembly Line',
         hardwareStation,
         status,
         stageData.created_by || 'admin@zenmeter.com'
@@ -56,7 +55,6 @@ const StageMasterModel = {
 
     const stageName = stageData.stage_name !== undefined ? stageData.stage_name : currentStage.stage_name;
     const description = stageData.description !== undefined ? stageData.description : currentStage.description;
-    const lineType = stageData.line_type !== undefined ? stageData.line_type : currentStage.line_type;
     const status = stageData.status !== undefined
       ? String(stageData.status === true || stageData.status === 'true' || stageData.status === 'ACTIVE' || stageData.status === 1 || stageData.status === '1')
       : currentStage.status;
@@ -83,9 +81,9 @@ const StageMasterModel = {
         const currentHardwareStation = stageData.hardware_station || `Station-${String(newStageNum).padStart(2, '0')}`;
         await query.run(
           `UPDATE production_stages 
-           SET stage_number = ?, stage_name = ?, description = ?, line_type = ?, hardware_station = ?, status = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ?
+           SET stage_number = ?, stage_name = ?, description = ?, hardware_station = ?, status = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ?
            WHERE id = ?`,
-          [newStageNum, stageName, description, lineType, currentHardwareStation, status, updatedBy, currentStage.id]
+          [newStageNum, stageName, description, currentHardwareStation, status, updatedBy, currentStage.id]
         );
 
         const conflictingHardwareStation = `Station-${String(oldStageNum).padStart(2, '0')}`;
@@ -99,18 +97,18 @@ const StageMasterModel = {
         const currentHardwareStation = stageData.hardware_station || `Station-${String(newStageNum).padStart(2, '0')}`;
         await query.run(
           `UPDATE production_stages 
-           SET stage_number = ?, stage_name = ?, description = ?, line_type = ?, hardware_station = ?, status = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ?
+           SET stage_number = ?, stage_name = ?, description = ?, hardware_station = ?, status = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ?
            WHERE id = ?`,
-          [newStageNum, stageName, description, lineType, currentHardwareStation, status, updatedBy, currentStage.id]
+          [newStageNum, stageName, description, currentHardwareStation, status, updatedBy, currentStage.id]
         );
       }
     } else {
       const currentHardwareStation = stageData.hardware_station || currentStage.hardware_station;
       await query.run(
         `UPDATE production_stages 
-         SET stage_name = ?, description = ?, line_type = ?, hardware_station = ?, status = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ?
+         SET stage_name = ?, description = ?, hardware_station = ?, status = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ?
          WHERE id = ?`,
-        [stageName, description, lineType, currentHardwareStation, status, updatedBy, currentStage.id]
+        [stageName, description, currentHardwareStation, status, updatedBy, currentStage.id]
       );
     }
 

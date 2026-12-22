@@ -246,7 +246,6 @@ async function initDatabase() {
         stage_number INT UNIQUE NOT NULL,
         stage_name VARCHAR(100) NOT NULL,
         description TEXT,
-        line_type VARCHAR(100) DEFAULT 'Main Meter Assembly Line',
         hardware_station VARCHAR(100) DEFAULT 'Station-01',
         status VARCHAR(20) DEFAULT 'true',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -254,6 +253,8 @@ async function initDatabase() {
         updated_at TIMESTAMP,
         updated_by VARCHAR(100)
       );
+
+      ALTER TABLE production_stages DROP COLUMN IF EXISTS line_type;
 
       CREATE TABLE IF NOT EXISTS supervisor_tests (
         id SERIAL PRIMARY KEY,
